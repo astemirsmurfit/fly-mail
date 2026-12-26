@@ -26,7 +26,7 @@ function nav(){
 }
 function render(){
  nav();$('#title').textContent=folders[folder];$('#addr').textContent=box.addr;$('#addr').title=box.addr;
- $('#usage').textContent=(box.size<1048576?Math.ceil(box.size/1024)+' KiB':(box.size/1048576).toFixed(1)+' MiB')+' of 5 GiB';
+ $('#usage').textContent=(box.size<1048576?Math.ceil(box.size/1024)+' KiB':(box.size/1048576).toFixed(1)+' MiB')+' of '+(box.quota%1073741824===0?box.quota/1073741824+' GiB':box.quota/1048576+' MiB');
  $('#range').textContent=box.total?(page*40+1)+'–'+(page*40+box.items.length)+' of '+box.total:'No messages';
  $('#prev').disabled=!page;$('#next').disabled=(page+1)*40>=box.total;
  let list=$('#items');list.replaceChildren();

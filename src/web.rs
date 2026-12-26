@@ -146,7 +146,8 @@ impl Web {
         let op = field(&v, "op");
         let token = header("x-session");
         let mut sessions = self.sessions.lock().unwrap();
-        sessions.retain(|(_, t)| t.elapsed().as_secs() < 8 * 3600);
+        sessions
+            .retain(|(_, t)| t.elapsed().as_secs() < self.app.limits.session_hours as u64 * 3600);
         let result = if op == "login" {
             let code = field(&v, "code");
             let file = Path::new("web.once");
@@ -249,7 +250,7 @@ impl Web {
                 items.push(json!({"id":id,"subject":subject,"name":name,"from":from,"flags":f,"size":m.size}))
             }
             return Ok(
-                json!({"items":items,"total":total,"unread":unread,"size":size,"addr":a.addr,"relay":a.relay.is_some()}),
+                json!({"items":items,"total":total,"unread":unread,"size":size,"quota":a.limits.mailbox_bytes,"addr":a.addr,"relay":a.relay.is_some()}),
             );
         }
         if op == "send" {
@@ -272,8 +273,11 @@ impl Web {
                 .subject(subject)
                 .header(lettre::message::header::ContentType::TEXT_PLAIN)
                 .body(text.to_owned())?;
+            let mut data = message.formatted();
+            if data.len() > a.limits.message_bytes {
+                return Ok(json!({"error":"Message exceeds the configured size limit."}));
+            }
             if is_local(&a.addr, to) {
-                let mut data = message.formatted();
                 if !data.ends_with(b"\r\n") {
                     data.extend_from_slice(b"\r\n")
                 }
@@ -286,7 +290,7 @@ impl Web {
                 file.append(&data)?;
                 file.commit(a, data.len() as u64)?;
             } else if let Some(relay) = a.relay.as_ref() {
-                if relay.send(&message).is_err() {
+                if relay.send_raw(message.envelope(), &data).is_err() {
                     return Ok(
                         json!({"error":"The relay did not confirm delivery. Check before retrying."}),
                     );

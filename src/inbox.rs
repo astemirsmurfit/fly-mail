@@ -10,7 +10,7 @@ pub(super) fn list() -> io::Result<Vec<Msg>> {
     for e in fs::read_dir("mail")? {
         let e = e?;
         if e.path().extension().is_some_and(|x| x == "eml") && e.file_type()?.is_file() {
-            if files.len() >= 10000 {
+            if files.len() >= limits::MAX_FILES {
                 return Err(io::Error::other("Mailbox over limit"));
             }
             files.push(Msg {
@@ -71,7 +71,7 @@ impl Pending {
         f.get_ref().sync_all()?;
         drop(f);
         let mut usage = a.delivery.lock().unwrap();
-        if usage.0 >= 10000 || usage.1 + size > 5 * 1024 * 1024 * 1024 {
+        if !a.limits.accepts(usage.0, usage.1, size) {
             return Err("full".into());
         }
         let now = std::time::SystemTime::now()

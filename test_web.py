@@ -11,11 +11,21 @@ MX=127.0.0.1:0
 POP=127.0.0.1:0
 SUBMIT=127.0.0.1:0
 WEB_PORT=0
+MEMORY_MIB=512
+MESSAGE_MIB=1
+MAILBOX_MIB=2
+MAX_MESSAGES=1
 """)
 p=subprocess.Popen([exe],cwd=root,stdout=subprocess.PIPE,text=True,env={**os.environ,"MALLOC_ARENA_MAX":"2"})
 try:
-    for _ in range(3):p.stdout.readline()
+    mx=int(p.stdout.readline().strip().split(":")[-1])
+    for _ in range(2):p.stdout.readline()
     url=p.stdout.readline().strip().split()[1]
+    assert "512 MiB" in p.stdout.readline()
+    with smtplib.SMTP("127.0.0.1",mx,timeout=10) as smtp:
+        smtp.ehlo()
+        assert smtp.esmtp_features["size"]=="1048576"
+        assert smtp.mail("site@example.test",["SIZE=1048577"])[0]==552
     token=""
     def api(op,status=200,**opts):
         data=json.dumps(dict(op=op,**opts)).encode()
@@ -32,6 +42,8 @@ try:
     assert api("send",to="test+shop@example.test",subject="Код",body="Ваш код 458932")["ok"]
     assert "error" in api("send",to="external@example.test",body="Test")
     item=api("list",q="код")["items"][0]
+    assert api("list")["quota"]==2097152
+    assert "error" in api("send",to="test@example.test",body="Full mailbox")
     mid=item["id"]
     assert "458932" in api("read",id=mid)["body"]
     assert "error" in api("purge",id=mid)

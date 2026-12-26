@@ -43,7 +43,7 @@ Open [webmail](http://127.0.0.1:8787/) and use the mailbox password or run `sudo
 wsl -d Ubuntu-24.04-Postbox -u root -- /usr/local/sbin/fly-mail-login | Set-Clipboard
 ```
 
-This replaces the clipboard contents. Paste the key into the sign-in form. Web sessions last eight hours. Keep the HTTP listener local.
+This replaces the clipboard contents. Paste the key into the sign-in form. Web sessions default to eight hours. Keep the HTTP listener local.
 
 ## Manage the service
 

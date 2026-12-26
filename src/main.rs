@@ -21,17 +21,17 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
-const MAX: usize = 5 * 1024 * 1024;
-const LIMIT: usize = 768 * 1024 * 1024;
+mod limits;
+use limits::Limits;
 #[cfg(windows)]
-fn limit() -> io::Result<()> {
+fn limit(bytes: usize) -> io::Result<()> {
     use windows_sys::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
     // Keep this unnamed job handle alive until process exit.
     unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-        info.ProcessMemoryLimit = LIMIT;
+        info.ProcessMemoryLimit = bytes;
         if job.is_null()
             || SetInformationJobObject(
                 job,
@@ -47,10 +47,10 @@ fn limit() -> io::Result<()> {
     Ok(())
 }
 #[cfg(unix)]
-fn limit() -> io::Result<()> {
+fn limit(bytes: usize) -> io::Result<()> {
     let r = libc::rlimit {
-        rlim_cur: LIMIT as _,
-        rlim_max: LIMIT as _,
+        rlim_cur: bytes as _,
+        rlim_max: bytes as _,
     };
     if unsafe { libc::setrlimit(libc::RLIMIT_AS, &r) } != 0 {
         return Err(io::Error::last_os_error());
@@ -83,6 +83,7 @@ impl Write for Timed {
     }
 }
 struct App {
+    limits: Limits,
     addr: String,
     secret: String,
     tls: Arc<ServerConfig>,
@@ -169,7 +170,6 @@ fn main() -> Result {
         libc::umask(0o077);
     }
 
-    limit()?;
     if env::args().nth(1).as_deref() == Some("password") {
         println!(
             "{:032x}{:032x}",
@@ -183,6 +183,8 @@ fn main() -> Result {
         .unwrap_or_else(|| ".".into());
     let config = fs::read_to_string(dir.join("postbox.conf"))
         .map_err(|_| "Cannot read postbox.conf. See README.md")?;
+    let limits = Limits::parse(&config)?;
+    limit(limits.memory_mib * limits::MIB)?;
     let get = |key: &str| {
         config
             .lines()
@@ -260,6 +262,7 @@ fn main() -> Result {
         f.sync_all()?;
     }
     let app = Arc::new(App {
+        limits,
         addr,
         secret,
         tls,
@@ -268,7 +271,11 @@ fn main() -> Result {
         delivery: Mutex::new(inbox::usage()?),
     });
     let mut threads = vec![];
-    for (key, n) in [("MX", 12), ("SUBMIT", 4), ("POP", 4)] {
+    for (key, n) in [
+        ("MX", limits.mx_workers),
+        ("SUBMIT", limits.submit_workers),
+        ("POP", limits.pop_workers),
+    ] {
         let listener = Arc::new(TcpListener::bind(get(key))?);
         println!("{key} {}", listener.local_addr()?);
         for _ in 0..n {
@@ -294,7 +301,7 @@ fn main() -> Result {
     if !get("WEB_PORT").is_empty() {
         web::start(app.clone(), get("WEB_PORT").parse()?)?;
     }
-    println!("Ready. Memory limit 768 MiB");
+    println!("Ready. Memory limit {} MiB", limits.memory_mib);
     for t in threads {
         t.join().unwrap()
     }

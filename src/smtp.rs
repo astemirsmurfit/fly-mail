@@ -13,6 +13,7 @@ fn path<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     Some(v)
 }
 pub(super) fn smtp(a: &App, mut c: Channel, mut raw: Option<Timed>) -> Result {
+    let max = a.limits.message_bytes;
     let submission = raw.is_none();
     let mut auth = !submission;
     let mut hello = false;
@@ -42,7 +43,7 @@ pub(super) fn smtp(a: &App, mut c: Channel, mut raw: Option<Timed>) -> Result {
                 } else {
                     say(
                         &mut c,
-                        &format!("250-FlyMail\r\n{extra}250-8BITMIME\r\n250 SIZE {MAX}"),
+                        &format!("250-FlyMail\r\n{extra}250-8BITMIME\r\n250 SIZE {max}"),
                     )?;
                     continue;
                 }
@@ -89,7 +90,7 @@ pub(super) fn smtp(a: &App, mut c: Channel, mut raw: Option<Timed>) -> Result {
                     v.to_ascii_uppercase()
                         .strip_prefix("SIZE=")
                         .and_then(|n| n.parse::<usize>().ok())
-                        .is_some_and(|n| n > MAX)
+                        .is_some_and(|n| n > max)
                 }) {
                     "552 Too large"
                 } else {
@@ -138,7 +139,7 @@ pub(super) fn smtp(a: &App, mut c: Channel, mut raw: Option<Timed>) -> Result {
                         break;
                     }
                     let chunk = v.strip_prefix(b".").unwrap_or(&v);
-                    if size + chunk.len() > MAX || start.elapsed().as_secs() > 600 {
+                    if size + chunk.len() > max || start.elapsed().as_secs() > 600 {
                         say(&mut c, "552 Size or time limit")?;
                         return Ok(());
                     }
