@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+systemctl start postbox.service
+cd /var/lib/postbox
+tmp=$(mktemp .login-XXXXXXXX)
+openssl rand -hex 32 > "$tmp"
+chown --reference=. "$tmp"
+code=$(cat "$tmp")
+mv -fT "$tmp" web.once
+printf '%s\n' "$code"
