@@ -19,3 +19,7 @@ MX_WORKERS=12
 SUBMIT_WORKERS=4
 POP_WORKERS=4
 WEB_SESSION_HOURS=8
+
+# Optional loopback API. Generate a separate token with postbox password.
+API_TOKEN=
+API_PERMISSIONS=read

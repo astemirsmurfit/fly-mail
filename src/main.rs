@@ -21,6 +21,7 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+mod api;
 mod limits;
 use limits::Limits;
 #[cfg(windows)]
@@ -83,6 +84,7 @@ impl Write for Timed {
     }
 }
 struct App {
+    api: Option<api::Access>,
     limits: Limits,
     addr: String,
     secret: String,
@@ -262,6 +264,7 @@ fn main() -> Result {
         f.sync_all()?;
     }
     let app = Arc::new(App {
+        api: api::Access::parse(get("API_TOKEN"), get("API_PERMISSIONS"), &secret)?,
         limits,
         addr,
         secret,

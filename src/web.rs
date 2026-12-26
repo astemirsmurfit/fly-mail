@@ -81,7 +81,45 @@ fn headers(raw: &[u8]) -> (String, String, String) {
 fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
+fn json_response(s: &mut TcpStream, status: &str, value: Value) -> Result {
+    respond(s, status, "application/json", &serde_json::to_vec(&value)?)
+}
 impl Web {
+    fn api_v1(&self, s: &mut TcpStream, v: &Value) -> Result {
+        let Some(access) = &self.app.api else {
+            return json_response(s, "404 Not Found", json!({"error":"API disabled"}));
+        };
+        let op = field(v, "op");
+        if let Err((status, message)) = access.validate(op, v) {
+            return json_response(s, status, json!({"error":message}));
+        }
+        if op == "status" {
+            let l = self.app.limits;
+            let (messages, bytes) = *self.app.delivery.lock().unwrap();
+            return json_response(
+                s,
+                "200 OK",
+                json!({"version":1,"address":self.app.addr,"relay":self.app.relay.is_some(),"messages":messages,"bytes":bytes,
+ "permissions":{"read":true,"flag":access.flag,"send":access.send},
+ "limits":{"memory_mib":l.memory_mib,"message_bytes":l.message_bytes,"mailbox_bytes":l.mailbox_bytes,"messages":l.messages}}),
+            );
+        }
+        match self.action(op, v) {
+            Ok(value) if value.get("error").is_some() => {
+                json_response(s, "422 Unprocessable Entity", value)
+            }
+            Ok(value) => json_response(s, "200 OK", value),
+            Err(e) if e.to_string() == "missing" => {
+                json_response(s, "404 Not Found", json!({"error":"Message not found"}))
+            }
+            Err(_) => json_response(
+                s,
+                "500 Internal Server Error",
+                json!({"error":"Operation failed"}),
+            ),
+        }
+    }
+
     fn handle(&self, s: &mut TcpStream) -> Result {
         let mut buf = [0; 8192];
         let mut len = 0;
@@ -130,19 +168,66 @@ impl Web {
                     include_bytes!("app.js"),
                 );
             }
+            (Some("POST"), "/api/v1") => {}
             (Some("POST"), "/api")
                 if header("origin") == format!("http://{}", self.host)
                     && header("content-type") == "application/json" => {}
             _ => return respond(s, "404 Not Found", "text/plain", b"Not found"),
         }
-        let size = header("content-length").parse::<usize>()?;
+        let Ok(size) = header("content-length").parse::<usize>() else {
+            return json_response(
+                s,
+                "411 Length Required",
+                json!({"error":"Expected Content-Length"}),
+            );
+        };
         if size > 262144 || len - offset > size {
-            return respond(s, "413 Payload Too Large", "text/plain", b"Too large");
+            return json_response(
+                s,
+                "413 Payload Too Large",
+                json!({"error":"Body exceeds 256 KiB"}),
+            );
         }
         let mut body = vec![0; size];
         body[..len - offset].copy_from_slice(&buf[offset..len]);
-        s.read_exact(&mut body[len - offset..])?;
-        let v: Value = serde_json::from_slice(&body)?;
+        Timed(s.try_clone()?, start + Duration::from_secs(16))
+            .read_exact(&mut body[len - offset..])?;
+        if path == "/api/v1" {
+            let Some(access) = &self.app.api else {
+                return json_response(s, "404 Not Found", json!({"error":"API disabled"}));
+            };
+            if req
+                .headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("origin"))
+            {
+                return json_response(
+                    s,
+                    "403 Forbidden",
+                    json!({"error":"Browser origins are not accepted"}),
+                );
+            }
+            if !access.authorized(header("authorization")) {
+                return json_response(
+                    s,
+                    "401 Unauthorized",
+                    json!({"error":"Invalid bearer token"}),
+                );
+            }
+            if header("content-type").split(';').next() != Some("application/json") {
+                return json_response(
+                    s,
+                    "415 Unsupported Media Type",
+                    json!({"error":"Expected application/json"}),
+                );
+            }
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(&body) else {
+            return json_response(s, "400 Bad Request", json!({"error":"Invalid JSON"}));
+        };
+        if path == "/api/v1" {
+            return self.api_v1(s, &v);
+        }
         let op = field(&v, "op");
         let token = header("x-session");
         let mut sessions = self.sessions.lock().unwrap();

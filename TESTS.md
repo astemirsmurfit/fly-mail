@@ -10,6 +10,7 @@ cargo clippy --release --locked --all-targets -- -D warnings
 cargo build --release --locked
 python3 test.py ./target/release/postbox
 python3 test_web.py ./target/release/postbox
+python3 test_api.py ./target/release/postbox
 ```
 
 The tests use temporary directories, ephemeral loopback ports, temporary certificates and a mock relay. Allow at least 65 MiB of free disk space. The interrupted SMTP connection is intentional. Set `ROUNDS=10` to run ten batches of twelve concurrent deliveries.
