@@ -2,6 +2,8 @@
 
 # Testing FlyMail
 
+Run `npm test` with Node.js 20+ to test the JavaScript client.
+
 Use stable Rust, Python 3 and the Python packages `cryptography` and `psutil`. Run from the repository root. On Windows, substitute `python` and `.\target\release\postbox.exe`.
 
 ```bash

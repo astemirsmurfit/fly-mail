@@ -16,3 +16,7 @@ web.once
 *.log
 __pycache__/
 .venv/
+node_modules/
+.fly-mail/
+*.tgz
+.npmrc

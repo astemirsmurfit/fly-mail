@@ -13,6 +13,38 @@ FlyMail is a single-mailbox server written in Rust. It receives SMTP mail, serve
 - Read text previews, copy detected verification codes, and download original EML files with attachments.
 - Deliver mail locally or send through an authenticated SMTP relay over TLS.
 
+## Node.js package
+
+The `fly-mail` package includes the Rust source, CLI and a zero-dependency JavaScript client for Node.js 20+. Installing it runs no build scripts. Use the local tarball before registry publication.
+
+```sh
+npm install ./fly-mail-1.1.0.tgz
+npx fly-mail --version
+npx fly-mail init
+```
+
+From a Git checkout, create the tarball with `npm pack`. After publication, the registry install command is `npm install fly-mail@1.1.0`.
+
+### Run a server
+
+The CLI builds from source with Cargo and a native C toolchain. Run in a private working directory. The init command creates `postbox.conf` with a random password and refuses to overwrite an existing file. Set your address, provide `fullchain.pem` and `key.pem`, then run `npx fly-mail start`. Build artifacts go in `.fly-mail/target`. The [limits guide](LIMITS.md) lists the available settings.
+
+### Connect to a running server
+
+Only Node.js is required for the client. [Enable the API](API.md) with a dedicated token, which you can generate with `npx fly-mail token`. Set `FLY_MAIL_TOKEN` in your client environment. The optional `FLY_MAIL_PORT` defaults to 8787. Run `npx fly-mail status` or use the ES module.
+
+```js
+import { FlyMail } from 'fly-mail';
+
+const mail = new FlyMail();
+const { items } = await mail.list({ folder: 'unread' });
+for (const message of items) {
+  console.log(message.subject);
+}
+```
+
+The client also provides `status()`, `read(id)`, `download(id)` returning a Buffer, `flag(id, flag, on)` and `send({ to, subject, body })`. It connects only to 127.0.0.1 and refuses redirects. API errors expose their HTTP status on `error.status`.
+
 ## Build and test
 
 Install [stable Rust](https://rustup.rs/) and a native C toolchain. Access to this private repository requires GitHub authentication.
