@@ -1,58 +1,50 @@
+**English** · [Русский](README.ru.md)
+
 # FlyMail
 
-Лёгкий почтовый сервер на Rust для одного ящика. Принимает почту по SMTP, отдаёт её через POP3 с TLS и открывает локальную веб-почту в браузере. Входящие письма записываются на диск частями. Веб-интерфейс встроен в исполняемый файл.
+FlyMail is a single-mailbox server written in Rust. It receives SMTP mail, serves POP3 over TLS, and includes local webmail in the same binary. Incoming mail streams to disk. The server needs no separate database or JavaScript runtime.
 
-**Первый выпуск · v1.0.0** · [GPL v2](LICENSE) · [Ubuntu и WSL 2](Ubuntu.md) · [Windows](Windows.md) · [Результаты тестов](TESTS.md)
+[Ubuntu and WSL 2](Ubuntu.md) · [Windows](Windows.md) · [Tests](TESTS.md) · [GPL v2](LICENSE)
 
-## Возможности
+## What you can do
 
-- Письма на `me+shop@example.org` и `me+news@example.org` приходят в ящик `me@example.org`.
-- В браузере доступны поиск по теме и отправителю, избранное, архив, корзина, ответы и копирование распознанных кодов.
-- Предпросмотр показывает текст письма. Оригинал с вложениями можно скачать в формате EML.
-- Внешняя отправка работает через SMTP-релей с TLS. Без релея доступна локальная доставка.
-- Ограничение памяти процесса составляет 768 МиБ. Служба systemd дополнительно задаёт `MemoryMax=768M`.
+- Receive mail for `me@example.org` and tagged addresses such as `me+shop@example.org` in one inbox.
+- Search subjects and senders, star messages, archive them, and restore them from Trash.
+- Read text previews, copy detected verification codes, and download original EML files with attachments.
+- Deliver mail locally or send through an authenticated SMTP relay over TLS.
 
-## Сборка
+## Build and test
 
-Установите [Rust stable](https://rustup.rs/) и системный компилятор C. Для доступа к приватному репозиторию понадобится авторизация GitHub.
+Install [stable Rust](https://rustup.rs/) and a native C toolchain. Access to this private repository requires GitHub authentication.
 
-```bash
+```sh
 git clone https://github.com/externalprod/fly-mail.git
 cd fly-mail
 cargo build --release --locked
 cargo test --release --locked
 ```
 
-Исполняемый файл появится в `target/release/postbox` или `target\release\postbox.exe`. Имя пакета и пути `postbox` сохранены для совместимости с предыдущими установками.
+The executable is `target/release/postbox` on Linux and `target\release\postbox.exe` on Windows. The package and service retain their original name for compatibility. See [test instructions](TESTS.md) for a local run with temporary certificates and a simulated relay.
 
-## Локальная проверка
+## Connect
 
-Запускайте из корня проекта с Python 3 и пакетами `cryptography` и `psutil`. Тесты создают временные сертификаты, ящики и локальный SMTP-релей. Публичный домен не требуется.
+Start with the [Ubuntu guide](Ubuntu.md) or [Windows guide](Windows.md). The [example configuration](postbox.conf.example) uses these listeners.
 
-```bash
-python3 test.py ./target/release/postbox
-python3 test_web.py ./target/release/postbox
-```
-
-Для постоянного ящика следуйте [инструкции для Ubuntu](Ubuntu.md) или [инструкции для Windows](Windows.md). В репозиторий входит только [пример конфигурации](postbox.conf.example). Пароль, ключ TLS, сертификат и письма храните вне Git.
-
-## Подключение
-
-| Сервис | В примере конфигурации | Назначение |
+| Service | Address | Purpose |
 | --- | --- | --- |
-| SMTP | 127.0.0.1:2525 | Приём писем, поддерживается STARTTLS |
-| SMTP Submission | 127.0.0.1:465 | Отправка после авторизации по TLS |
-| POP3S | 127.0.0.1:995 | Чтение почтовым клиентом |
-| Веб-почта | [127.0.0.1:8787](http://127.0.0.1:8787/) | Доступ с этого компьютера |
+| SMTP | 127.0.0.1:2525 | Incoming mail with optional STARTTLS |
+| Submission | 127.0.0.1:465 | Authenticated sending over TLS |
+| POP3S | 127.0.0.1:995 | Mail client access over TLS |
+| Webmail | [127.0.0.1:8787](http://127.0.0.1:8787/) | Local browser access |
 
-Установщик Ubuntu меняет входящий SMTP на `0.0.0.0:25`. Проверьте конфигурацию перед запуском. Для приёма из интернета нужны DNS-записи A и MX, публичный IP и доступный извне TCP-порт 25.
+The Ubuntu installer sets SMTP to `0.0.0.0:25`. Check the configuration before starting the service. Internet delivery requires a reachable mail host, inbound TCP port 25 and DNS records for the domain.
 
-## Ограничения
+## Operating limits
 
-До 5 МиБ на письмо вместе с MIME, до 10 000 писем и до 5 ГиБ на ящик. Один получатель за транзакцию и одна активная авторизованная POP3-сессия. Папки веб-почты реализованы метками. POP3 видит архив и корзину до окончательного удаления.
+Default limits are 768 MiB of process memory, 5 MiB per MIME message, 10,000 messages and 5 GiB of mail storage. FlyMail accepts one recipient per transaction and one authenticated POP3 session at a time. Archive and Trash are webmail labels. POP3 sees those messages until permanent deletion.
 
-Веб-почта использует HTTP на локальном интерфейсе. Не публикуйте её напрямую в интернете. Письма и пароли хранятся на диске в открытом виде. Встроенного антиспама, проверки подлинности отправителя, IMAP и очереди повторной отправки нет. Перед использованием на публичном домене настройте внешнюю фильтрацию, мониторинг и резервное копирование.
+Keep webmail on loopback. Messages, credentials and private keys require protected storage. FlyMail has no built-in spam filter, inbound sender verification, IMAP or outbound retry queue. Set up filtering, monitoring and backups before public deployment.
 
-## Лицензия
+## License
 
-Исходный код FlyMail распространяется на условиях [GNU General Public License версии 2](LICENSE) (`GPL-2.0-only`). Зависимости сохраняют собственные лицензии.
+FlyMail source code is licensed under the [GNU General Public License, version 2 only](LICENSE) (`GPL-2.0-only`). Dependencies retain their own licenses.

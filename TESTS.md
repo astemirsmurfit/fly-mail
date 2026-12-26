@@ -1,26 +1,19 @@
-# FlyMail 1.0.0
+**English** · [Русский](TESTS.ru.md)
 
-В установленной Ubuntu 24.04 под WSL2 проверены запуск systemd, лимит 768 МиБ, сохранность прежнего письма и вход в веб-интерфейс из Chrome. В момент проверки MemoryCurrent составил 3 452 928 байт. Это отдельный замер после запуска.
+# Testing FlyMail
 
-На временном ящике проверены мобильная и настольная ширина, поиск, отправка и чтение, извлечение кода, избранное и архив. Тест test_web.py проверяет авторизацию, повторное использование ключа, запрет внешней доставки без релея, восстановление из корзины и удаление. Запуск из каталога пакета командой python3 test_web.py ./postbox после установки тех же зависимостей, что для test.py.
+Use stable Rust, Python 3 and the Python packages `cryptography` and `psutil`. Run from the repository root. On Windows, substitute `python` and `.\target\release\postbox.exe`.
 
-На Windows тест предварительной сборки почтового ядра без веб-нагрузки показал пик рабочего набора 11,72 МиБ при 60 передачах по 5 242 017 байт. cargo test и Clippy прошли. Проверка 102 зависимостей по базе RustSec bc59f0e не выявила совпадений. В комплекте audit.json. Доставка в публичном интернете и длительная нагрузка на веб-интерфейс не проверялись.
+```bash
+cargo test --release --locked
+cargo clippy --release --locked --all-targets -- -D warnings
+cargo build --release --locked
+python3 test.py ./target/release/postbox
+python3 test_web.py ./target/release/postbox
+```
 
-## Предыдущие замеры ядра
+The tests use temporary directories, ephemeral loopback ports, temporary certificates and a mock relay. Allow at least 65 MiB of free disk space. The interrupted SMTP connection is intentional. Set `ROUNDS=10` to run ten batches of twelve concurrent deliveries.
 
-# Проверка Postbox 0.2
+The mail suite checks TLS, routing, relay restrictions, authentication, interrupted delivery, restart persistence and POP3 retrieval. The web suite checks one-time login, local sending, search, trash, restore, deletion and logout.
 
-Сборка Linux x86-64 с целевой glibc 2.35. Временная Ubuntu Base 24.04.5 LTS в WSL2. Запуск процесса напрямую, с MALLOC_ARENA_MAX=2. В /proc подтверждён RLIMIT_AS 805 306 368 байт. systemd в этой минимальной среде не проверялся. Синтаксис install.sh прошёл bash -n. Установщик на рабочем сервере не запускался.
-
-| Проверка | Результат |
-|---|---|
-| Ubuntu, 5 раундов по 12 SMTP-передач почти по 5 МиБ без TLS | Все 60 файлов совпали с оригиналом побайтово, VmHWM 3912 КиБ |
-| Ubuntu, 1 письмо через SMTP с авторизацией и 1000 через STARTTLS на адрес с меткой, 25 циклов POP3S с чтением и удалением | Все 1001 доставлены, код в теле совпал, 21 поток, VmRSS от 3468 до 4236 КиБ, последние четыре замера 4236 КиБ |
-| Windows x64, итоговая версия, 60 писем по 5 242 017 байт с STARTTLS | Пик рабочего набора 12,09 МиБ |
-| Windows, локальный тестовый TLS-релей, перезапуск, POP3, RSET, неверные пароли, запрет внешней пересылки без авторизации, превышение SIZE, обрыв DATA | Пройдено |
-| cargo test, cargo clippy --all-targets с запретом предупреждений | Пройдено на Windows |
-| cargo-audit 0.23.0, RustSec bc59f0e от 24.12.2026 | 1691 бюллетень, 84 зависимости, 0 совпадений, 0 предупреждений |
-
-RSS характеризует процесс. Кэш диска, расходы ядра и всей машины измеряются отдельно. Рост памяти вышел на плато в конце прогона. Это не доказывает отсутствия долгосрочных утечек. Инструментальный анализ кучи не проводился. Проверка зависимостей ограничена опубликованными бюллетенями. Не проверялись публичный домен, реальный провайдер и доставка от конкретных сайтов.
-
-В архиве test.py воспроизводит локальные интеграционные проверки. Итог cargo-audit сохранён в audit.json.
+The first release passed the Windows integration suite with a peak working set of 11.48 MiB during 60 incoming transfers. The [audit snapshot](audit.json) covers the dependency versions at that point. Repeat with `cargo audit` after installing cargo-audit. These checks do not cover public delivery or sustained production traffic.

@@ -1,24 +1,12 @@
-# FlyMail 1.0.0 • Ubuntu Server 24.04 x86-64
+**English** · [Русский](Ubuntu.ru.md)
 
-Один почтовый ящик для личного домена. Принимает обычные письма, в том числе коды входа, ссылки подтверждения, уведомления и HTML. Например, для me@example.org адреса me+shop@example.org и me+news@example.org доставляют письма в тот же ящик. Если сайт не принимает знак +, укажите основной адрес. Поддерживаются латинские буквы, цифры и символы . _ - в метке. Телефонные SMS сюда не доставляются.
+# FlyMail on Ubuntu 24.04 and WSL 2
 
-## Веб-почта
+The installer targets a fresh x86-64 system with systemd. For an existing installation, back up the mailbox and configuration before changing binaries. The installer refuses to overwrite an existing deployment.
 
-Откройте http://127.0.0.1:8787/ на этом компьютере. Вход по паролю ящика или одноразовому ключу. Для установленной в WSL версии скопируйте ключ из PowerShell следующей командой и вставьте в поле входа в течение 60 секунд.
+## Install from source
 
-```powershell
-wsl -d Ubuntu-24.04-Postbox -u root -- /usr/local/sbin/fly-mail-login | Set-Clipboard
-```
-
-Команда заменяет текущее содержимое буфера обмена. При запуске на обычном Ubuntu Server используйте локально sudo /usr/local/sbin/fly-mail-login или пароль ящика. На Windows без WSL используйте пароль. Сеанс действует 8 часов в текущей вкладке. Для выхода нажмите значок рядом с адресом.
-
-Интерфейс использует HTTP только на 127.0.0.1. Не публикуйте его напрямую в интернете. WEB_PORT=8787 задаёт порт, пустое значение выключает веб-интерфейс. При смене порта используйте новый адрес. Письма показываются текстом. Для просмотра полного MIME с вложениями скачайте оригинал .eml. Предпросмотр ограничен первым МиБ и 100 000 символов. Поиск учитывает тему, имя и адрес отправителя в первых 16 КиБ заголовков. Обновление списка каждые 30 секунд в активной вкладке. Автоматически распознанный код проверьте по тексту письма.
-
-Архив и корзина являются метками веб-почты. POP3 видит эти письма до окончательного удаления. Для удаления откройте письмо в корзине, нажмите кнопку удаления и подтвердите. Для внешней отправки нужен релей. Отправленные письма отдельно не сохраняются. Старые пути postbox сохранены для совместимости.
-
-## Установка на чистый сервер
-
-Нужны публичный IPv4, доступ к DNS, открытый входящий TCP 25 и доверенный сертификат на имя почтового хоста. Сначала используйте тестовый домен. Проверьте, что у вас нет действующего почтового сервера на этих портах. Для сборки нужны Rust stable, Cargo, build-essential и OpenSSL. Выполните команды из корня клонированного проекта. Сборка выполняется от обычного пользователя.
+Install stable Rust, Cargo, build-essential and OpenSSL. Run from the repository root.
 
 ```bash
 cargo build --release --locked
@@ -27,13 +15,9 @@ sudo bash install.sh
 sudoedit /etc/postbox/postbox.conf
 ```
 
-Установщик создаёт пароль в закрытом файле конфигурации и оставляет службу выключенной. Запишите PASSWORD в менеджер паролей. Не публикуйте конфигурацию. Замените ADDRESS на свой адрес до первого запуска. Для приёма достаточно MX=0.0.0.0:25. Оставьте RELAY_HOST пустым, если только получаете почту.
+The installer generates a password and leaves the service stopped. Save the password securely and set `ADDRESS` before first use. For local testing, change `MX` to `127.0.0.1:2525`. For public SMTP, the installer selects `0.0.0.0:25`. Leave `RELAY_HOST` blank for local delivery. To enable outbound mail, set the hostname, user and password supplied by your relay. Use port 587 for required STARTTLS or 465 for implicit TLS.
 
-Для отправки заполните RELAY_HOST без схемы, RELAY_USER и RELAY_PASSWORD по данным своего SMTP-провайдера. RELAY_PORT=587 требует STARTTLS, 465 использует TLS с первого байта. Оставьте RELAY_CA пустым для публичных сертификатов.
-
-POP и SUBMIT по умолчанию слушают только локальный интерфейс. Для удалённого клиента укажите адрес VPN или POP=0.0.0.0:995 и SUBMIT=0.0.0.0:465. Разрешите эти два порта только своим IP, если возможно.
-
-Пример для существующего сертификата Let's Encrypt. Замените mail.example.org своим именем. Повторяйте копирование с перезапуском службы при обновлении сертификата.
+Install the certificate chain and unencrypted PEM key. Replace the sample paths with your own. Repeat after renewal and restart the service.
 
 ```bash
 sudo install -m 600 /etc/letsencrypt/live/mail.example.org/fullchain.pem /etc/postbox/fullchain.pem
@@ -41,43 +25,28 @@ sudo install -m 600 /etc/letsencrypt/live/mail.example.org/privkey.pem /etc/post
 sudo systemd-analyze verify /etc/systemd/system/postbox.service
 sudo systemctl enable --now postbox
 sudo systemctl status postbox
-sudo systemctl show postbox -p MemoryCurrent -p MemoryMax -p MemoryHigh
-sudo journalctl -u postbox -n 30
+sudo systemctl show postbox -p MemoryCurrent -p MemoryMax
 ```
 
-При изменении настроек выполните `sudo systemctl restart postbox`. Письма находятся в /var/lib/postbox/mail. Делайте резервные копии при остановленной службе. Не меняйте и не удаляйте файлы при работающем процессе. Смена владельца существующего ящика блокируется. Для переноса почты 0.1 проверьте владельца и резервную копию, затем однократно задайте IMPORT_MAIL=yes до первого запуска с этим хранилищем.
-
-## Подключение домена и клиента
-
-1. Создайте A-запись mail.example.org на публичный IPv4 сервера. Не публикуйте AAAA для сервера, который слушает только IPv4. Проверьте доступность TCP 25 извне.
-2. Создайте MX-запись для example.org с приоритетом 10 и целью mail.example.org. Смена MX влияет на весь домен. Все прочие ящики на этом домене сервер отклоняет.
-3. Для отправки настройте SPF и DKIM по данным релея и добавьте DMARC. [Рекомендации по доставке](https://support.google.com/a/answer/81126).
-4. В Thunderbird выберите POP3 с SSL/TLS на порту 995 и SMTP с SSL/TLS на 465. Сервер в обоих случаях mail.example.org. Логин — полный основной адрес, способ входа — обычный пароль внутри TLS. Включите сохранение копий на сервере и настройте частоту проверки почты. POP3 не отправляет мгновенных уведомлений.
-5. С внешней почты отправьте тестовое письмо на основной адрес и на адрес с меткой. Проверьте получение и ответ до использования для входа в важные аккаунты. Сайты могут ограничивать регистрацию на отдельных доменах.
-
-## Ограничения и защита
-
-* До 5 МиБ на письмо с MIME, 2048 байт на строку, 10 000 писем или 5 ГиБ на диске. Один получатель за транзакцию, одна активная авторизованная POP3-сессия. Нет IMAP и хранилища отправленных. При временной ошибке релея отправку повторяет клиент.
-* Служба использует DynamicUser, закрытый каталог состояния, LoadCredential и ограничение привилегий. Письма, ключ и пароли на диске не зашифрованы приложением. Используйте защищённый диск и резервные копии. Встроенной проверки подлинности входящих отправителей и антиспама нет. Для публичной эксплуатации нужны фильтрация, защита от перегрузок и мониторинг. Не доверяйте письму только по видимому полю From.
-* Входящие соединения от почтовых серверов на порт 25 могут быть без TLS. Клиентские подключения требуют TLS. Потоки разделены по портам, число одновременно обслуживаемых соединений ограничено 12 + 4 + 4.
-* Лимит адресного пространства процесса — 768 МиБ. Служба дополнительно задаёт MemoryHigh=512M, MemoryMax=768M, MemorySwapMax=0. [Управление памятью в systemd](https://man7.org/linux/man-pages/man5/systemd.resource-control.5.html). При исчерпании лимита возможен перезапуск и обрыв активных сессий. Потребление всей Ubuntu и внешних программ в этот бюджет не входит.
-
-## Повторение проверок
-
-В каталоге с бинарным файлом под обычным пользователем можно запустить локальный тест. Он использует временные сертификаты, локальный тестовый SMTP-релей и около 65 МиБ диска. Во время проверки намеренного разрыва соединения ожидается сообщение MX connection interrupted.
+For a local test certificate, run the following before starting the service. It is self-signed and intended only for localhost.
 
 ```bash
-sudo apt install python3-cryptography python3-psutil
-ROUNDS=10 python3 test.py ./postbox
+sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -out /etc/postbox/fullchain.pem -keyout /etc/postbox/key.pem
+sudo chmod 600 /etc/postbox/key.pem
 ```
 
-Для сборки из исходников нужны актуальный стабильный Rust, Cargo и build-essential. Проверено со сборщиком Rust 1.100.1.
+## Sign in
 
-```bash
-cargo build --release --locked
-cargo test --release --locked
-cargo clippy --release --locked --all-targets -- -D warnings
-cargo audit
+Open [webmail](http://127.0.0.1:8787/) and use the mailbox password or run `sudo /usr/local/sbin/fly-mail-login` for a single-use key valid for 60 seconds. In PowerShell, replace the distribution name if needed.
+
+```powershell
+wsl -d Ubuntu-24.04-Postbox -u root -- /usr/local/sbin/fly-mail-login | Set-Clipboard
 ```
 
-Последняя команда требует отдельно установленного cargo-audit. Сборку и тесты выполняйте вне службы.
+This replaces the clipboard contents. Paste the key into the sign-in form. Web sessions last eight hours. Keep the HTTP listener local.
+
+## Manage the service
+
+Use `sudo systemctl restart postbox` after configuration changes. Inspect logs with `sudo journalctl -u postbox -n 30`. Stop the service before backing up `/var/lib/postbox/mail` and `/etc/postbox`. The mailbox records its owner. Changing the address does not transfer ownership.
+
+For internet mail, point the domain MX at the mail hostname, set its A record and allow TCP 25. Configure SPF, DKIM and DMARC with the relay provider. Only the configured mailbox and its tags receive mail. For remote clients, bind POP and SUBMIT to a private interface and restrict access. See the [README](README.md) for limitations.
