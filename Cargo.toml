@@ -1,6 +1,9 @@
 [package]
 name = "postbox"
-version = "0.3.0"
+version = "1.0.0"
+license = "GPL-2.0-only"
+repository = "https://github.com/externalprod/fly-mail"
+description = "FlyMail single-mailbox SMTP and POP3 server with local webmail"
 edition = "2024"
 
 [dependencies]
