@@ -188,7 +188,7 @@ impl Web {
             match self.action(op, &v) {
                 Ok(val) => val,
                 Err(_) => {
-                    json!({"error":"Не удалось выполнить операцию. Обновите почту и повторите."})
+                    json!({"error":"Could not complete the operation. Refresh and retry."})
                 }
             }
         };
@@ -261,10 +261,10 @@ impl Web {
                 || to.contains(['\r', '\n'])
                 || text.trim().is_empty()
             {
-                return Ok(json!({"error":"Проверьте тему и текст письма."}));
+                return Ok(json!({"error":"Check the subject and message body."}));
             }
             let Ok(dest) = to.parse::<lettre::Address>() else {
-                return Ok(json!({"error":"Проверьте адрес получателя."}));
+                return Ok(json!({"error":"Check the recipient address."}));
             };
             let message = lettre::Message::builder()
                 .from(a.addr.parse()?)
@@ -279,7 +279,7 @@ impl Web {
                 }
                 if data.split(|b| *b == b'\n').any(|l| l.len() > 2047) {
                     return Ok(
-                        json!({"error":"Слишком длинная строка. Разбейте текст на абзацы."}),
+                        json!({"error":"Line too long. Split the text into shorter paragraphs."}),
                     );
                 }
                 let mut file = inbox::Pending::new()?;
@@ -288,11 +288,13 @@ impl Web {
             } else if let Some(relay) = a.relay.as_ref() {
                 if relay.send(&message).is_err() {
                     return Ok(
-                        json!({"error":"SMTP-сервис не подтвердил отправку. Проверьте доставку."}),
+                        json!({"error":"The relay did not confirm delivery. Check before retrying."}),
                     );
                 }
             } else {
-                return Ok(json!({"error":"Для отправки на внешний адрес подключите SMTP-релей."}));
+                return Ok(
+                    json!({"error":"Configure an SMTP relay to send to external addresses."}),
+                );
             }
             return Ok(json!({"ok":true}));
         }
@@ -306,9 +308,7 @@ impl Web {
         }
         if op == "purge" {
             let Ok(_pop) = a.pop.try_lock() else {
-                return Ok(
-                    json!({"error":"Почтовый клиент занят. Повторите после завершения сеанса POP3."}),
-                );
+                return Ok(json!({"error":"Mailbox busy. Retry after the POP3 session ends."}));
             };
             let _g = self.changes.lock().unwrap();
             let mut usage = a.delivery.lock().unwrap();
