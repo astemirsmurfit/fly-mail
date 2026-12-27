@@ -6,11 +6,35 @@ FlyMail is a single-mailbox server written in Rust. It receives SMTP mail, serve
 
 [Ubuntu and WSL 2](Ubuntu.md) · [Windows](Windows.md) · [Tests](TESTS.md) · [Configure limits](LIMITS.md) · [API](API.md) · [GPL v2](LICENSE)
 
+## Delivery test · 1.2.0
+
+| System | Delivered | Payload | Peak server memory |
+| --- | ---: | ---: | ---: |
+| Ubuntu 24.04 on WSL 2 | 120 / 120 | 599.9 MiB | 4.91 MiB |
+| Windows x64 | 60 / 60 | 300.0 MiB | 11.86 MiB |
+
+Twelve SMTP clients sent messages in parallel over STARTTLS. Each message was 5,242,017 bytes. The test compared every saved EML with the original bytes before deleting each batch via POP3S. Peaks cover the server process only. Memory use varies with workload, TLS and platform.
+
+[Reproduce the measurements](TESTS.md) · [Security and deployment](SECURITY.md)
+
+## Try it locally
+
+With stable Rust, a C toolchain, Node.js 20+ and Python 3 installed, run the following in a fresh virtual environment. No domain or relay credentials are needed for the tests.
+
+```sh
+git clone https://github.com/externalprod/fly-mail.git
+cd fly-mail
+python3 -m pip install cryptography psutil
+python3 verify.py
+```
+
+For a persistent inbox, follow the [Ubuntu](Ubuntu.md) or [Windows](Windows.md) guide. Run the built `postbox check` command from the directory with your configuration and PEM files before starting the server. It validates configuration and TLS key pairing without opening sockets or creating a mailbox. The executable and service keep the name `postbox` for compatibility.
+
 ## What you can do
 
 - Receive mail for `me@example.org` and tagged addresses such as `me+shop@example.org` in one inbox.
 - Search subjects and senders, star messages, archive them, and restore them from Trash.
-- Read text previews, copy detected verification codes, and download original EML files with attachments.
+- Preview headers with POP3 `TOP`, read text previews, copy detected verification codes, and download original EML files with attachments.
 - Deliver mail locally or send through an authenticated SMTP relay over TLS.
 
 ## Node.js package
@@ -27,7 +51,7 @@ From a Git checkout, create the tarball with `npm pack`. After publication, the 
 
 ### Run a server
 
-The CLI builds from source with Cargo and a native C toolchain. Run in a private working directory. The init command creates `postbox.conf` with a random password and refuses to overwrite an existing file. Set your address, provide `fullchain.pem` and `key.pem`, then run `npx fly-mail start`. Build artifacts go in `.fly-mail/target`. The [limits guide](LIMITS.md) lists the available settings.
+The CLI builds from source with Cargo and a native C toolchain. Run in a private working directory. The init command creates `postbox.conf` with a random password and refuses to overwrite an existing file. Set your address, provide `fullchain.pem` and `key.pem`, then run `npx fly-mail check` followed by `npx fly-mail start`. Build artifacts go in `.fly-mail/target`. The [limits guide](LIMITS.md) lists the available settings.
 
 ### Connect to a running server
 
@@ -44,19 +68,6 @@ for (const message of items) {
 ```
 
 The client also provides `status()`, `read(id)`, `download(id)` returning a Buffer, `flag(id, flag, on)` and `send({ to, subject, body })`. It connects only to 127.0.0.1 and refuses redirects. API errors expose their HTTP status on `error.status`.
-
-## Build and test
-
-Install [stable Rust](https://rustup.rs/) and a native C toolchain. Access to this private repository requires GitHub authentication.
-
-```sh
-git clone https://github.com/externalprod/fly-mail.git
-cd fly-mail
-cargo build --release --locked
-cargo test --release --locked
-```
-
-The executable is `target/release/postbox` on Linux and `target\release\postbox.exe` on Windows. The package and service retain their original name for compatibility. See [test instructions](TESTS.md) for a local run with temporary certificates and a simulated relay.
 
 ## Connect
 

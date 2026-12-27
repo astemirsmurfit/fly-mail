@@ -1,22 +1,40 @@
 **English** · [Русский](TESTS.ru.md)
 
-# Testing FlyMail
+# Reproduce the FlyMail 1.2.0 checks
 
-Run `npm test` with Node.js 20+ to test the JavaScript client.
+From the repository root, use stable Rust with rustfmt and Clippy, a native C toolchain, Node.js 20+ and Python 3. Install Python packages in a virtual environment. Use `python` on Windows.
 
-Use stable Rust, Python 3 and the Python packages `cryptography` and `psutil`. Run from the repository root. On Windows, substitute `python` and `.\target\release\postbox.exe`.
+```sh
+python3 -m pip install cryptography psutil
+python3 verify.py
+```
 
-```bash
-cargo test --release --locked
-cargo clippy --release --locked --all-targets -- -D warnings
+The runner checks formatting, treats Clippy warnings as errors, runs Rust tests, builds the locked release, tests the Node client and runs all three integration suites. Allow 65 MiB of temporary space beyond the build. An interrupted MX connection is intentional. The suites generate temporary credentials, certificates, a mock relay and loopback listeners. No external mailbox is required.
+
+## Recorded results · 2026-12-27
+
+| Release binary | Rounds × clients | Exact matches | Before load | Peak |
+| --- | ---: | ---: | ---: | ---: |
+| Linux x86-64, Ubuntu 24.04 on WSL 2 | 10 × 12 | 120/120 | 4.01 MiB | 4.91 MiB |
+| Windows x64 | 5 × 12 | 60/60 | 9.49 MiB | 11.86 MiB |
+
+Rust 1.100.1 built both binaries on Windows. The Linux binary was cross-compiled with cargo-zigbuild for glibc 2.35. All three integration suites passed on both systems. The Windows run also passed 9 Rust and 2 Node.js tests, formatting and Clippy.
+
+Each client sends 5,242,017 bytes over STARTTLS and waits at a barrier before finishing DATA. The test checks each message ID and every byte on disk, verifies POP3 counts and deletes the batch before repeating. Total payload excludes protocol overhead. The server runs with `MALLOC_ARENA_MAX=2`. Peak means Linux VmHWM or Windows peak working set for the server process. The Python clients, WSL VM and systemd cgroup are outside that measurement. The test fails at 768 MiB. A short run cannot rule out slow leaks or predict capacity under sustained traffic.
+
+## Run individual suites
+
+```sh
 cargo build --release --locked
-python3 test.py ./target/release/postbox
+ROUNDS=10 python3 test.py ./target/release/postbox
 python3 test_web.py ./target/release/postbox
 python3 test_api.py ./target/release/postbox
 ```
 
-The tests use temporary directories, ephemeral loopback ports, temporary certificates and a mock relay. Allow at least 65 MiB of free disk space. The interrupted SMTP connection is intentional. Set `ROUNDS=10` to run ten batches of twelve concurrent deliveries.
+- **Mail** covers SMTP routing, authentication, relay restrictions, interrupted writes, persistence, POP3 TOP, UIDL and retrieval. The default is five rounds.
+- **Web** covers the configuration check, expired and reused login keys, quota enforcement, trash, restore, deletion and logout.
+- **API** covers disabled access, bearer authorization, permission checks, origin rejection, EML download and disabled relay behavior.
 
-The mail suite checks TLS, routing, relay restrictions, authentication, interrupted delivery, restart persistence and POP3 retrieval. The web suite checks one-time login, local sending, search, trash, restore, deletion and logout.
+## Dependency review
 
-The first release passed the Windows integration suite with a peak working set of 11.48 MiB during 60 incoming transfers. The [audit snapshot](audit.json) covers the dependency versions at that point. Repeat with `cargo audit` after installing cargo-audit. These checks do not cover public delivery or sustained production traffic.
+The [audit report](audit.json) found zero matches across 102 locked dependencies using 1,691 advisories at [RustSec revision 3efcfee](https://github.com/RustSec/advisory-db/commit/3efcfee55d810116c8a14adfd04077b56cf006b0). The scan used a refreshed local database with `--no-fetch`, so the report omits revision metadata. Install cargo-audit and run `python3 verify.py --audit` for a fresh check. See [security scope](SECURITY.md).

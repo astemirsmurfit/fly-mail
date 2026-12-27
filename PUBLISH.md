@@ -1,6 +1,8 @@
-# Publish fly-mail 1.1.0
+# Archived publication instructions for fly-mail 1.1.0
 
-This release contains the JavaScript client, CLI, Rust server source, documentation and tests under GPL-2.0-only. The GitHub repository is private. Publishing to npm will make the package contents public.
+These checksums and the pinned script apply only to 1.1.0. Do not use this script to release 1.2.0.
+
+This release contains the JavaScript client, CLI, Rust server source, documentation and tests under GPL-2.0-only. Publishing to npm will make the package contents public.
 
 Use the tested archive from commit `da45383155f9256ac92127f90468b70e6e34947a`. The release script is pinned to this exact file. Repacking on a different platform may change line endings and checksums.
 
