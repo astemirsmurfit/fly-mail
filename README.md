@@ -18,12 +18,12 @@ FlyMail is a single-mailbox server written in Rust. It receives SMTP mail, serve
 The `fly-mail` package includes the Rust source, CLI and a zero-dependency JavaScript client for Node.js 20+. Installing it runs no build scripts. Use the local tarball before registry publication.
 
 ```sh
-npm install ./fly-mail-1.1.0.tgz
+npm install ./fly-mail-1.2.0.tgz
 npx fly-mail --version
 npx fly-mail init
 ```
 
-From a Git checkout, create the tarball with `npm pack`. After publication, the registry install command is `npm install fly-mail@1.1.0`.
+From a Git checkout, create the tarball with `npm pack`. After publication, the registry install command is `npm install fly-mail@1.2.0`.
 
 ### Run a server
 
