@@ -1,7 +1,9 @@
 """Run in the package directory with Python and cryptography installed."""
 import pathlib, json, urllib.request, urllib.error, subprocess, sys, os, time
-source=pathlib.Path(__file__).with_name("test.py").read_text(encoding="utf-8")
-exec(source[:source.index("listener =")])
+import smtplib
+from test_support import setup
+
+exe, tmp, root = setup()
 import secrets
 key=secrets.token_hex(32)
 (root/"web.once").write_text(key)

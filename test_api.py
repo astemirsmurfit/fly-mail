@@ -6,8 +6,10 @@ import secrets
 import urllib.error
 import urllib.request
 
-source = pathlib.Path(__file__).with_name("test.py").read_text(encoding="utf-8")
-exec(source[:source.index("listener =")])
+import os, subprocess
+from test_support import setup
+
+exe, tmp, root = setup()
 secret = secrets.token_hex(32)
 password = secrets.token_hex(32)
 

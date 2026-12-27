@@ -16,6 +16,6 @@
     "Cargo.toml", "Cargo.lock", "postbox.conf.example", "postbox.service",
     "install.sh", "fly-mail-login", "API.md", "LIMITS.md", "Windows.md", "Ubuntu.md",
     "README.ru.md", "Windows.ru.md", "Ubuntu.ru.md", "TESTS*.md",
-    "test.py", "test_api.py", "test_web.py", "audit.json"
+    "verify.py", "test_support.py", "test.py", "test_api.py", "test_web.py", "audit.json"
   ]
 }

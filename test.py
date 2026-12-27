@@ -1,35 +1,9 @@
 """Local integration test. Requires Python, cryptography and psutil."""
-import concurrent.futures, datetime, pathlib, poplib, psutil, smtplib, socket
-import os, ssl, subprocess, sys, tempfile, threading, time
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization as ser
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
+import concurrent.futures, pathlib, poplib, psutil, smtplib, socket
+import os, ssl, subprocess, sys, threading, time
+from test_support import setup
 
-socket.getaddrinfo_original=socket.getaddrinfo
-socket.getaddrinfo=lambda host,port,*a,**k: socket.getaddrinfo_original("127.0.0.1" if host=="localhost" else host,port,*a,**k)
-exe = pathlib.Path(sys.argv[1]).resolve()
-tmp = tempfile.TemporaryDirectory()
-root = pathlib.Path(tmp.name)
-def cert(name, parent=None, signing=None):
-    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
-    t = datetime.datetime.now(datetime.timezone.utc)
-    c = (x509.CertificateBuilder().subject_name(n).issuer_name(parent.subject if parent else n)
-         .serial_number(x509.random_serial_number()).public_key(k.public_key())
-         .not_valid_before(t-datetime.timedelta(days=1)).not_valid_after(t+datetime.timedelta(days=1))
-         .add_extension(x509.BasicConstraints(ca=not parent, path_length=None), True)
-         .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), False)
-         .add_extension(x509.SubjectKeyIdentifier.from_public_key(k.public_key()),False)
-         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key((signing or k).public_key()),False)
-         .add_extension(x509.KeyUsage(True,False,True,False,False,not parent,not parent,False,False),True)
-         .sign(signing or k, hashes.SHA256()))
-    return c,k
-ca,ck = cert("Test")
-leaf,key = cert("localhost",ca,ck)
-(root/"ca.pem").write_bytes(ca.public_bytes(ser.Encoding.PEM))
-(root/"fullchain.pem").write_bytes(leaf.public_bytes(ser.Encoding.PEM))
-(root/"key.pem").write_bytes(key.private_bytes(ser.Encoding.PEM,ser.PrivateFormat.PKCS8,ser.NoEncryption()))
+exe, tmp, root = setup()
 ctx = ssl.create_default_context(cafile=str(root/"ca.pem"))
 server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 server.load_cert_chain(root/"fullchain.pem",root/"key.pem")
@@ -71,20 +45,20 @@ def stop():
     p.terminate()
     p.wait()
 def inbox():
-    c=poplib.POP3_SSL("localhost",pop,context=ctx,timeout=10)
+    c=poplib.POP3_SSL("127.0.0.1",pop,context=ctx,timeout=10)
     c.user(addr)
     c.pass_(pw)
     return c
 msg=b"Subject: Test\r\n\r\n.hello\r\n"
 start()
 try:
-    with smtplib.SMTP_SSL("localhost",sub,context=ctx,timeout=10) as c:
+    with smtplib.SMTP_SSL("127.0.0.1",sub,context=ctx,timeout=10) as c:
         try:
             c.login(addr,"wrong")
             raise AssertionError("Invalid password accepted")
         except smtplib.SMTPAuthenticationError as err:
             assert err.smtp_code==535
-    with smtplib.SMTP("localhost",mx,timeout=10) as c:
+    with smtplib.SMTP("127.0.0.1",mx,timeout=10) as c:
         c.ehlo()
         assert c.mail(addr,["SIZE=5242881"])[0]==552
         c.rset()
@@ -94,7 +68,7 @@ try:
         assert c.rcpt("other@example.test")[0]==550
         c.rset()
         c.sendmail("a@example.test",addr,msg)
-    with smtplib.SMTP_SSL("localhost",sub,context=ctx,timeout=10) as c:
+    with smtplib.SMTP_SSL("127.0.0.1",sub,context=ctx,timeout=10) as c:
         c.ehlo()
         assert c.mail(addr)[0]==530
         c.login(addr,pw)
@@ -122,20 +96,20 @@ try:
     big=b"Subject: load\r\n\r\n"+(b"x"*998+b"\r\n")*5242
     # SMTP to a tagged address and retrieval of a UTF-8 service notification.
     notification="Subject: Verification\r\n\r\nВаш код 123456\r\n".encode()
-    with smtplib.SMTP("localhost",mx,timeout=10) as c:
+    with smtplib.SMTP("127.0.0.1",mx,timeout=10) as c:
         c.sendmail("service@example.test","me+shop@example.test",notification)
     c=inbox()
     assert c.retr(1)[1][-1]=="Ваш код 123456".encode()
     c.dele(1)
     c.quit()
-    c=poplib.POP3_SSL("localhost",pop,context=ctx,timeout=10)
+    c=poplib.POP3_SSL("127.0.0.1",pop,context=ctx,timeout=10)
     c.user(addr)
     try:
         c.pass_("wrong")
         raise AssertionError("Invalid POP login accepted")
     except poplib.error_proto:
         c.close()
-    c=smtplib.SMTP("localhost",mx,timeout=10)
+    c=smtplib.SMTP("127.0.0.1",mx,timeout=10)
     try:
         c.ehlo()
         c.mail("service@example.test")
@@ -153,7 +127,7 @@ try:
     def payload(i):
         return big.replace(b"load",f"{i:04d}".encode(),1)
     def send(i):
-        with smtplib.SMTP("localhost",mx,timeout=30) as c:
+        with smtplib.SMTP("127.0.0.1",mx,timeout=30) as c:
             c.starttls(context=ctx)
             c.ehlo()
             c.mail("a@example.test")
@@ -165,7 +139,10 @@ try:
             c.send(b".\r\n")
             assert c.getreply()[0]==250
     samples=[]
-    for n in range(int(os.getenv("ROUNDS","5"))):
+    rounds = int(os.getenv("ROUNDS","5"))
+    if rounds < 1:
+        raise ValueError("ROUNDS must be positive")
+    for n in range(rounds):
         with concurrent.futures.ThreadPoolExecutor(12) as pool:
             list(pool.map(send,range(12)))
         stored=list((root/"mail").glob("*.eml"))

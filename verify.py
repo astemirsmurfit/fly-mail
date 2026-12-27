@@ -1,0 +1,31 @@
+"""Run the local release checks on Windows or Linux."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--audit", action="store_true", help="also run cargo audit with a fresh advisory database")
+args = parser.parse_args()
+os.chdir(Path(__file__).resolve().parent)
+
+
+def run(*cmd):
+    print("+", *cmd, flush=True)
+    subprocess.run(cmd, check=True)
+
+
+run("cargo", "fmt", "--all", "--", "--check")
+run("cargo", "clippy", "--locked", "--release", "--all-targets", "--", "-D", "warnings")
+run("cargo", "test", "--locked", "--release")
+run("cargo", "build", "--locked", "--release")
+run("node", "--test", "npm/client.test.js")
+metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version=1"]))
+binary = Path(metadata["target_directory"]) / "release" / ("postbox.exe" if os.name == "nt" else "postbox")
+for suite in ("test.py", "test_web.py", "test_api.py"):
+    run(sys.executable, suite, binary)
+if args.audit:
+    run("cargo", "audit")
+print("All requested checks passed.")
