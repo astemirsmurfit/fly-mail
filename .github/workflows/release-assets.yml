@@ -53,7 +53,12 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: release-source
         run: |
-          npm pack --ignore-scripts --pack-destination dist
+          # npm records file modes. Match the verified archive's private build directory.
+          set -euo pipefail
+          staging=$(mktemp -d)
+          git archive "$SOURCE_SHA" | (umask 077 && tar --no-same-permissions -xf - -C "$staging")
+          dest="$PWD/dist"
+          (cd "$staging" && npm pack --ignore-scripts --pack-destination "$dest")
           echo 'ca501c982bb87fa8189129d53e6de01729bea3ef1b32117185bd0b7f4c8cd50f  dist/fly-mail-1.2.1.tgz' | sha256sum -c -
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
