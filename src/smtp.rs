@@ -12,6 +12,31 @@ fn path<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     }
     Some(v)
 }
+fn plain_fields(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut fields = data.split(|b| *b == 0);
+    let (identity, user, password) = (fields.next()?, fields.next()?, fields.next()?);
+    if fields.next().is_some()
+        || user.is_empty()
+        || password.is_empty()
+        || (!identity.is_empty() && !identity.eq_ignore_ascii_case(user))
+    {
+        return None;
+    }
+    Some((user, password))
+}
+#[test]
+fn plain_requires_matching_identity() {
+    assert!(plain_fields(b"\0a\0pass").is_some());
+    assert!(plain_fields(b"A\0a\0pass").is_some());
+    for invalid in [
+        b"b\0a\0pass".as_slice(),
+        b"a\0pass",
+        b"\0a\0pass\0",
+        b"\0a\0",
+    ] {
+        assert!(plain_fields(invalid).is_none())
+    }
+}
 pub(super) fn smtp(a: &App, mut c: Channel, mut raw: Option<Timed>) -> Result {
     let max = a.limits.message_bytes;
     let submission = raw.is_none();
@@ -70,8 +95,9 @@ pub(super) fn smtp(a: &App, mut c: Channel, mut raw: Option<Timed>) -> Result {
                     String::from_utf8(line(&mut c)?)?
                 };
                 let data = STANDARD.decode(token.trim()).unwrap_or_default();
-                let p = data.split(|b| *b == 0).collect::<Vec<_>>();
-                if p.len() != 3 || !a.auth(p[1], p[2]) {
+                if parts.next().is_some()
+                    || !plain_fields(&data).is_some_and(|(user, pass)| a.auth(user, pass))
+                {
                     say(&mut c, "535 Authentication failed")?;
                     return Ok(());
                 }

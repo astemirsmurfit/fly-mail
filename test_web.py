@@ -39,8 +39,17 @@ try:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             assert e.code==status
+    with urllib.request.urlopen(url,timeout=10) as response:
+        assert response.headers["Cache-Control"]=="no-store"
+        assert response.headers["X-Frame-Options"]=="DENY"
+        assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
     api("list",401)
+    stale=time.time()-90
+    os.utime(root/"web.once",(stale,stale))
+    api("login",401,code=key)
+    (root/"web.once").write_text(key)
     token=api("login",code=key)["key"]
+    assert not (root/"web.once").exists()
     api("login",401,code=key)
     assert api("send",to="test+shop@example.test",subject="Код",body="Ваш код 458932")["ok"]
     assert "error" in api("send",to="external@example.test",body="Test")

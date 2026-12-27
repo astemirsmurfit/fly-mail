@@ -6,7 +6,7 @@ document.querySelectorAll('[data-i],.logo').forEach(e=>e.prepend(icon(e.dataset.
 const folders={inbox:'Inbox',unread:'Unread',star:'Starred',archive:'Archive',trash:'Trash'};
 let folder='inbox',page=0,current=null,box=null,seq=0,toastTimer,queryTimer;
 function notify(msg){$('#toast').textContent=msg;$('#toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,3600)}
-function reset(){sessionStorage.clear();$('#login').hidden=false;$('#app').classList.remove('reading');$('aside').classList.remove('open');$('#search').value='';folder='inbox';page=0;$('#app').hidden=true;$('#compose').close();$('#send').reset();$('#items').replaceChildren();$('#content').replaceChildren();current=box=null;seq++}
+function reset(){sessionStorage.removeItem("key");$("#password").value="";$('#login').hidden=false;$('#app').classList.remove('reading');$('aside').classList.remove('open');$('#search').value='';folder='inbox';page=0;$('#app').hidden=true;$('#compose').close();$('#send').reset();$('#items').replaceChildren();$('#content').replaceChildren();current=box=null;seq++}
 async function api(op,o={}){
  let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Session':sessionStorage.key||''},body:JSON.stringify({op,...o})});
  if(r.status===401){reset();throw Error(op==='login'?'Check your password or request a new key.':'Session expired. Sign in again.')}
@@ -89,5 +89,5 @@ async function login(code){
  catch(err){$('#authError').textContent=err.message}
 }
 $('#auth').onsubmit=e=>{e.preventDefault();login($('#password').value)};
-let once=location.hash.slice(1);history.replaceState(null,'','/');if(once||sessionStorage.key)login(once);once='';
+history.replaceState(null,'','/');if(sessionStorage.key)login();
 setInterval(()=>{if(!document.hidden&&box&&!$('#compose').open)run(()=>refresh())()},30000);

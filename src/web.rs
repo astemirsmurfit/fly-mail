@@ -46,7 +46,7 @@ pub fn start(app: Arc<App>, port: u16) -> Result {
 fn respond(s: &mut TcpStream, status: &str, mime: &str, data: &[u8]) -> Result {
     write!(
         s,
-        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'\r\n\r\n",
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'\r\n\r\n",
         data.len()
     )?;
     s.write_all(data)?;
@@ -83,6 +83,27 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 fn json_response(s: &mut TcpStream, status: &str, value: Value) -> Result {
     respond(s, status, "application/json", &serde_json::to_vec(&value)?)
+}
+// Only fixed-length, one-request-per-connection HTTP is supported.
+fn allowed_headers(headers: &[httparse::Header<'_>]) -> bool {
+    let singles = [
+        "host",
+        "origin",
+        "authorization",
+        "x-session",
+        "content-type",
+        "content-length",
+    ];
+    !headers
+        .iter()
+        .any(|h| h.name.eq_ignore_ascii_case("transfer-encoding"))
+        && singles.into_iter().all(|name| {
+            headers
+                .iter()
+                .filter(|h| h.name.eq_ignore_ascii_case(name))
+                .count()
+                <= 1
+        })
 }
 impl Web {
     fn api_v1(&self, s: &mut TcpStream, v: &Value) -> Result {
@@ -127,12 +148,16 @@ impl Web {
         let mut req = httparse::Request::new(&mut h);
         let start = Instant::now();
         let offset = loop {
+            let previous = len;
             let n = s.read(&mut buf[len..])?;
             if n == 0 || start.elapsed().as_secs() > 12 {
                 return Ok(());
             }
             len += n;
-            if buf[..len].windows(4).any(|p| p == b"\r\n\r\n") {
+            if buf[previous.saturating_sub(3)..len]
+                .windows(4)
+                .any(|p| p == b"\r\n\r\n")
+            {
                 if let httparse::Status::Complete(n) = req.parse(&buf[..len])? {
                     break n;
                 } else {
@@ -147,8 +172,12 @@ impl Web {
                 .and_then(|h| std::str::from_utf8(h.value).ok())
                 .unwrap_or("")
         };
-        if header("host") != self.host || !header("transfer-encoding").is_empty() {
-            return Ok(());
+        if !allowed_headers(req.headers) || header("host") != self.host {
+            return json_response(
+                s,
+                "400 Bad Request",
+                json!({"error":"Invalid request headers"}),
+            );
         }
         let path = req.path.unwrap_or("");
         match (req.method, path) {
@@ -260,14 +289,17 @@ impl Web {
                 sessions.remove(0);
             }
             sessions.push((key.clone(), Instant::now()));
+            drop(sessions);
             json!({"key":key})
         } else if !sessions
             .iter()
             .any(|(k, _)| bool::from(k.as_bytes().ct_eq(token.as_bytes())))
         {
+            drop(sessions);
             return respond(s, "401 Unauthorized", "application/json", b"{}");
         } else if op == "logout" {
             sessions.retain(|(k, _)| k != token);
+            drop(sessions);
             json!({})
         } else {
             drop(sessions);
@@ -451,5 +483,37 @@ impl Web {
         Ok(
             json!({"body":body.chars().take(100000).collect::<String>(),"truncated":limit<bytes.len()||body.chars().count()>100000,"to":to,"attachments":m.attachments().len()}),
         )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn requires_unambiguous_http_metadata() {
+        for name in [
+            "Host",
+            "Origin",
+            "Authorization",
+            "X-Session",
+            "Content-Length",
+            "Content-Type",
+        ] {
+            let fields = [
+                httparse::Header {
+                    name,
+                    value: b"one",
+                },
+                httparse::Header {
+                    name: &name.to_lowercase(),
+                    value: b"two",
+                },
+            ];
+            assert!(allowed_headers(&fields[..1]));
+            assert!(!allowed_headers(&fields));
+        }
+        assert!(!allowed_headers(&[httparse::Header {
+            name: "Transfer-Encoding",
+            value: b""
+        }]));
     }
 }
