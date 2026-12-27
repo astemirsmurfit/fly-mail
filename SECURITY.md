@@ -3,10 +3,10 @@
 FlyMail serves one mailbox. Treat the host, its local users and backups as part of the trust boundary.
 
 - Keep the HTTP inbox and bearer API on loopback. Leave API_TOKEN empty unless needed. Grant only required permissions. Rotate any exposed token or password and restart the service.
-- Keep the configuration, key, mailbox and backups private. Passwords and EML files are readable on disk. Use restricted file permissions and encrypted storage when appropriate.
-- Run `postbox check` before restarting. It checks the configuration and TLS key pair. Verify hostname, expiry, chain, DNS, firewall and relay access separately.
+- Keep the configuration, TOTP seed, key, mailbox and backups private. EML files and legacy `PASSWORD` values are readable on disk; prefer `PASSWORD_HASH` for Argon2id storage. Use restricted file permissions and encrypted storage when appropriate.
+- Run `postbox check` before restarting. It checks configuration, TLS key pairing and certificate expiry. `postbox doctor` also resolves the configured relay hostname. Verify certificate hostname and chain, firewall and relay access separately.
 - Public SMTP requires an explicit bind. Incoming STARTTLS is optional. Sender addresses and verification codes in mail are untrusted. Arrange filtering and monitoring before accepting internet mail.
-- Keep systemd memory limits enabled and monitor disk capacity. Back up the mailbox and configuration before upgrades. Test restoration separately.
+- Keep systemd memory limits enabled and monitor disk capacity. `postbox backup` archives the mailbox and retry queue; store the configuration and TLS private key in a separate protected backup. Stop FlyMail for a consistent backup. Test `postbox restore` separately.
 
 ## Reporting a problem
 

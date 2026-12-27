@@ -1,6 +1,7 @@
 use super::Result;
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 const KEYS: &str = include_str!("../postbox.conf.example");
 
@@ -30,16 +31,24 @@ impl<'a> Config<'a> {
         }
         let config = Self(values);
         let mut listeners = Vec::new();
+        let web_ip: IpAddr = if config.get("WEB_BIND").is_empty() {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        } else {
+            config
+                .get("WEB_BIND")
+                .parse()
+                .map_err(|_| "Invalid WEB_BIND IP address")?
+        };
         for key in ["MX", "SUBMIT", "POP", "WEB_PORT"] {
             let value = config.get(key);
             if key == "WEB_PORT" && value.is_empty() {
                 continue;
             }
             let addr: SocketAddr = if key == "WEB_PORT" {
-                SocketAddr::from((
-                    [127, 0, 0, 1],
+                SocketAddr::new(
+                    web_ip,
                     value.parse::<u16>().map_err(|_| "Invalid WEB_PORT")?,
-                ))
+                )
             } else {
                 value
                     .parse()
@@ -58,8 +67,10 @@ impl<'a> Config<'a> {
             }
             listeners.push(addr);
         }
-        if !config.get("API_TOKEN").is_empty() && config.get("WEB_PORT").is_empty() {
-            return Err("API_TOKEN requires WEB_PORT".into());
+        if (!config.get("API_TOKEN").is_empty() || !config.get("API_TOKENS").is_empty())
+            && config.get("WEB_PORT").is_empty()
+        {
+            return Err("API_TOKEN and API_TOKENS require WEB_PORT".into());
         }
         Ok(config)
     }

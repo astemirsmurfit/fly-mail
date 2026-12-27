@@ -4,6 +4,9 @@
 /postbox.exe
 postbox.conf
 web.once
+web-events.jsonl
+fly-mail-backup-*.tar
+.fly-mail-restore-staging/
 .login-*
 .env
 .env.*

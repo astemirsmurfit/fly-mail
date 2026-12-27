@@ -25,9 +25,11 @@ run("cargo", "test", "--locked", "--release")
 run("cargo", "build", "--locked", "--release")
 run("node", "--check", "src/app.js")
 run("node", "--test", "npm/client.test.js")
+run(sys.executable, "-m", "json.tool", "openapi.json")
+run(sys.executable, "test_sdk.py")
 metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version=1"]))
 binary = Path(metadata["target_directory"]) / "release" / ("postbox.exe" if os.name == "nt" else "postbox")
-for suite in ("test.py", "test_web.py", "test_api.py", "test_delivery.py"):
+for suite in ("test.py", "test_web.py", "test_auth.py", "test_api.py", "test_delivery.py", "test_backup.py"):
     run(sys.executable, suite, binary)
 if args.browser:
     run(sys.executable, "test_browser.py", binary)

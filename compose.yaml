@@ -1,0 +1,22 @@
+services:
+  fly-mail:
+    build: .
+    image: fly-mail:1.2.2
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    volumes:
+      - ./data:/data
+    ports:
+      - "25:25"
+      - "465:465"
+      - "995:995"
+      - "127.0.0.1:8787:8787"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/postbox", "check"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 30s

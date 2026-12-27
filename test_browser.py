@@ -19,7 +19,7 @@ try:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(box.url)
         page.fill("#password", box.password)
-        page.click("#auth button")
+        page.click("#auth .primary")
         expect(page.locator(".mail time")).not_to_have_text("Invalid Date")
         page.locator(".mail").click()
         expect(page.locator(".body")).to_have_text("Body")

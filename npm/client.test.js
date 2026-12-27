@@ -22,7 +22,8 @@ test('send only to loopback, preserve status errors, decode EML', async t => {
       assert.equal(value.reply_to_id, 'parent');
       res.writeHead(403);
       res.end(JSON.stringify({error:'Sending is disabled', code:'forbidden', retryable:false}));
-    } else res.end(JSON.stringify({...value, eml:'SGVsbG8='}));
+    } else if (value.op === 'attachment') res.end(JSON.stringify({name:'a.txt',content_type:'text/plain',data:'SGVsbG8='}));
+    else res.end(JSON.stringify({...value, eml:'SGVsbG8='}));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -32,6 +33,10 @@ test('send only to loopback, preserve status errors, decode EML', async t => {
   assert.equal((await client.list({q:'Test'})).q, 'Test');
   assert.equal((await client.read('id')).id, 'id');
   assert.equal((await client.download('id')).toString(), 'Hello');
+  assert.equal((await client.attachment('id', 0)).data.toString(), 'Hello');
+  assert.equal((await client.bulkFlag(['id'], 'read', true)).op, 'bulk_flag');
+  assert.equal((await client.health()).op, 'health');
+  assert.equal((await client.events()).op, 'events');
   assert.equal((await client.flag('id', 'star', false)).on, false);
   await assert.rejects(client.send({to:'test@example.test', body:'Test',reply_to_id:'parent'}), {status:403, code:'forbidden',retryable:false});
 });

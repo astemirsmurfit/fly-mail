@@ -213,7 +213,15 @@ impl Pending {
         Ok(f.get_ref().metadata()?.len())
     }
     // The SMTP SIZE limit applies to client data. The disk quota includes trace headers.
-    pub(super) fn commit(mut self, a: &App, trace_bytes: u64) -> Result {
+    pub(super) fn commit(self, a: &App, trace_bytes: u64) -> Result {
+        self.commit_with_flags(a, trace_bytes, 0)
+    }
+    pub(super) fn commit_with_flags(
+        mut self,
+        a: &App,
+        trace_bytes: u64,
+        initial_flags: u8,
+    ) -> Result {
         let size = self.finish()?;
         let payload = size
             .checked_sub(trace_bytes)
@@ -224,7 +232,11 @@ impl Pending {
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros();
         let id = format!("{now:020}-{:032x}", rand::random::<u128>());
-        fs::rename(&self.path, format!("mail/{id}.eml"))?;
+        let destination = format!("mail/{id}.eml");
+        fs::rename(&self.path, &destination)?;
+        if initial_flags != 0 {
+            set_flags(Path::new(&destination), initial_flags)?;
+        }
         usage.0 += 1;
         usage.1 += size;
         if let Err(e) = sync_directory() {

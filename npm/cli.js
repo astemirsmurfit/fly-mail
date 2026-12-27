@@ -20,11 +20,16 @@ try {
     }
     case 'build':
     case 'check':
-    case 'start': {
+    case 'start':
+    case 'doctor':
+    case 'hash-password':
+    case 'backup':
+    case 'restore': {
       const manifest = fileURLToPath(new URL('Cargo.toml', root));
       const target = resolve('.fly-mail', 'target');
+      const args = command === 'check' ? ['check'] : [command, ...process.argv.slice(3)];
       const result = spawnSync('cargo', [command === 'build' ? 'build' : 'run', '--locked', '--release',
-        '--manifest-path', manifest, '--target-dir', target, ...(command === 'check' ? ['--', 'check'] : [])], {stdio: 'inherit'});
+        '--manifest-path', manifest, '--target-dir', target, ...(command === 'build' ? [] : ['--', ...args])], {stdio: 'inherit'});
       if (result.error) throw result.error;
       process.exitCode = result.status ?? 1;
       break;
@@ -34,7 +39,7 @@ try {
     case '--version': console.log(version); break;
     case 'help':
     case '--help':
-      console.log('FlyMail ' + version + '\nUsage: fly-mail init | build | check | start | token | status | --version\nBuild, check and start require Cargo and a native C toolchain.');
+      console.log('FlyMail ' + version + '\nUsage: fly-mail init | build | check | start | doctor | hash-password | backup [FILE] | restore FILE | token | status | --version\nBuild, check, doctor, hash-password, backup, restore and start require Cargo and a native C toolchain.');
       break;
     default: throw new Error('Unknown command. Run fly-mail --help.');
   }

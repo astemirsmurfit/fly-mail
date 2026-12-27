@@ -16,7 +16,8 @@ try:
     assert packed["id"] == f"fly-mail@{version}"
     paths = {entry["path"] for entry in packed["files"]}
     assert {"src/main.rs", "Cargo.lock", "src/app.js", "npm/client.js", "npm/cli.js",
-            "test_delivery.py", "test_browser.py", "test_package.py"} <= paths
+            "test_delivery.py", "test_browser.py", "test_package.py", "test_auth.py",
+            "python/flymail.py", "openapi.json", "Dockerfile", "compose.yaml"} <= paths
     assert not any(p.endswith((".pem", ".eml", ".conf", ".key", ".env")) for p in paths)
     subprocess.run([npm, "install", "--offline", "--ignore-scripts", "--no-audit",
                     "--no-fund", "./" + packed["filename"]], check=True, cwd=root)
@@ -47,7 +48,7 @@ assert.equal(items.length, 1);
 const {id} = items[0];
 assert.match((await m.read(id)).body, /Hello/);
 assert((await m.download(id)).includes('Hello'));
-assert.equal((await m.flag(id, 'read', true)).flags, 1);
+assert((await m.flag(id, 'read', true)).flags & 1);
 await assert.rejects(m.send({to:'external@example.test', body:'Hello'}),
   {status:422, code:'relay_disabled', retryable:false});
 """], cwd=root, env=env, check=True)

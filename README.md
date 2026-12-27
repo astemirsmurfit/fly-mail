@@ -8,12 +8,14 @@ FlyMail is a single-mailbox server written in Rust. It receives SMTP mail, serve
 
 [Ubuntu and WSL 2](Ubuntu.md) · [Windows](Windows.md) · [Tests](TESTS.md) · [Configure limits](LIMITS.md) · [API](API.md) · [GPL v2](LICENSE)
 
-## Changes in 1.2.1
+## Changes in 1.2.2
 
-- Local SMTP delivery records Received, Return-Path and Delivered-To. Tagged recipients survive mailing lists and blind copies. Both postmaster and postmaster at the mailbox domain go to this inbox.
-- Webmail supports imported EML, shows the delivery address and uses Reply-To for replies. When several reply addresses are supplied, select one and confirm the To field before sending. Replies reference the parent message when available.
-- Flag writes use atomic replacement. The API reports quota, storage and delivery failures separately. See [API errors](API.md#errors).
-- For an existing installation, stop the service and back up mail and credentials before upgrading. Existing FlyMail IDs and flags are preserved.
+- Browser sign-in supports Argon2id password hashes, optional TOTP, IP-based attempt limits, active-session review and revoke-all. Login events include timestamps and source IPs.
+- Webmail adds English and Russian labels, light and dark themes, Sent, multi-select actions, drafts, browser notifications, keyboard shortcuts, and attachment upload and download.
+- The API supports separate scoped tokens, health, bulk flags, MIME attachment downloads and event history. A Python client and [OpenAPI schema](openapi.json) are included.
+- Temporary SMTP rejections enter a persistent retry queue. `postbox status`, `postbox doctor`, `postbox backup` and `postbox restore` help with operations. TLS expiry is checked and warned about.
+- Docker Compose and release workflows cover Linux x86_64, Linux ARM64, Windows, npm source archive and SHA-256 manifests.
+- Existing plain `PASSWORD` settings remain accepted. To move to a hash, pipe the password to `postbox hash-password`, put the result in `PASSWORD_HASH`, and clear `PASSWORD`. Keep TOTP seeds and backups private.
 
 ### Importing existing mail
 
@@ -48,7 +50,7 @@ For a persistent inbox, follow the [Ubuntu](Ubuntu.md) or [Windows](Windows.md) 
 ## What you can do
 
 - Receive mail for `me@example.org` and tagged addresses such as `me+shop@example.org` in one inbox.
-- Search subjects and senders, star messages, archive them, and restore them from Trash.
+- Search subjects, senders and message text, star messages, archive them, and restore them from Trash.
 - Preview headers with POP3 `TOP`, read text previews, copy detected verification codes, and download original EML files with attachments.
 - Deliver mail locally or send through an authenticated SMTP relay over TLS.
 
@@ -57,12 +59,22 @@ For a persistent inbox, follow the [Ubuntu](Ubuntu.md) or [Windows](Windows.md) 
 The `fly-mail` package includes the Rust source, CLI and a zero-dependency JavaScript client for Node.js 20+. Installing it runs no build scripts. Use the local tarball before registry publication.
 
 ```sh
-npm install ./fly-mail-1.2.1.tgz
+npm install ./fly-mail-1.2.2.tgz
 npx fly-mail --version
 npx fly-mail init
 ```
 
-From a Git checkout, create the tarball with `npm pack`. After publication, the registry install command is `npm install fly-mail@1.2.1`.
+The 1.2.2 release also includes a dependency-free Python SDK at `python/flymail.py`. For a container, copy the example config and TLS certificate/key into `data/`. Set `ADDRESS`, set `MX`, `SUBMIT`, `POP` and `WEB_BIND` to `0.0.0.0`, and keep the compose host web port on loopback. Give the data directory to UID 10001, then run `docker compose up -d --build`.
+
+```sh
+mkdir -p data
+cp postbox.conf.example data/postbox.conf
+# Edit data/postbox.conf and put fullchain.pem and key.pem in data/.
+sudo chown -R 10001:10001 data
+docker compose up -d --build
+```
+
+From a Git checkout, create the tarball with `npm pack`. After publication, the registry install command is `npm install fly-mail@1.2.2`.
 
 ### Run a server
 
@@ -101,7 +113,7 @@ The installer keeps SMTP on loopback. Set `MX=0.0.0.0:25` explicitly for public 
 
 Default limits are 768 MiB of process memory, 5 MiB per MIME message, 10,000 messages and 5 GiB of mail storage. FlyMail accepts one recipient per transaction and one authenticated POP3 session at a time. Archive and Trash are webmail labels. POP3 sees those messages until permanent deletion.
 
-Keep webmail on loopback. Messages, credentials and private keys require protected storage. FlyMail has no built-in spam filter, inbound sender verification, IMAP or outbound retry queue. Set up filtering, monitoring and backups before public deployment.
+Keep webmail on loopback unless a protected reverse proxy or container port mapping is in place. Messages, credentials and private keys require protected storage. FlyMail has no built-in spam filter, inbound sender verification or IMAP. Set up filtering, monitoring and backups before public deployment.
 
 ## License
 
