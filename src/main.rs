@@ -183,6 +183,32 @@ fn mailbox_status() -> Result<(usize, u64)> {
     let files = inbox::list()?;
     Ok((files.len(), files.iter().map(|m| m.size).sum()))
 }
+fn append_backup_dir(
+    archive: &mut tar::Builder<File>,
+    source: &Path,
+    archive_path: &Path,
+    mailbox_root: bool,
+) -> Result {
+    archive.append_dir(archive_path, source)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if mailbox_root && name == "lock" {
+            continue;
+        }
+        let item_type = entry.file_type()?;
+        let item_path = entry.path();
+        let destination = archive_path.join(name);
+        if item_type.is_dir() {
+            append_backup_dir(archive, &item_path, &destination, false)?;
+        } else if item_type.is_file() {
+            archive.append_path_with_name(item_path, destination)?;
+        } else {
+            return Err("Mailbox contains an unsupported filesystem entry".into());
+        }
+    }
+    Ok(())
+}
 fn backup(path: &Path) -> Result {
     if path.starts_with("mail") {
         return Err("Write the backup outside the mail directory".into());
@@ -197,7 +223,7 @@ fn backup(path: &Path) -> Result {
         .map_err(|_| "Stop FlyMail before creating a backup")?;
     let output = File::create(path)?;
     let mut archive = tar::Builder::new(output);
-    archive.append_dir_all("mail", "mail")?;
+    append_backup_dir(&mut archive, Path::new("mail"), Path::new("mail"), true)?;
     if Path::new("web-events.jsonl").is_file() {
         archive.append_path_with_name("web-events.jsonl", "web-events.jsonl")?;
     }
