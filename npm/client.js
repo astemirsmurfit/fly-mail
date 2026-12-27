@@ -28,12 +28,19 @@ export class FlyMail {
   }
 
   status() { return this.#call('status'); }
+  health() { return this.#call('health'); }
   list({folder = 'inbox', q = '', page = 0} = {}) { return this.#call('list', {folder, q, page}); }
   read(id) { return this.#call('read', {id}); }
   async download(id) {
     const {eml} = await this.#call('download', {id});
     return Buffer.from(eml, 'base64');
   }
+  async attachment(id, part) {
+    const {data, name, content_type} = await this.#call('attachment', {id, part});
+    return {name, contentType: content_type, data: Buffer.from(data, 'base64')};
+  }
   flag(id, flag, on) { return this.#call('flag', {id, flag, on}); }
+  bulkFlag(ids, flag, on) { return this.#call('bulk_flag', {ids, flag, on}); }
+  events() { return this.#call('events'); }
   send({to, subject = '', body, reply_to_id}) { return this.#call('send', {to, subject, body, reply_to_id}); }
 }

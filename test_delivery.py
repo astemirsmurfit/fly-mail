@@ -154,14 +154,17 @@ RELAY_USER=test
 RELAY_PASSWORD=test
 RELAY_CA=ca.pem"""
         with Mailbox(exe, root, config) as box:
-            cases = [(451, "relay_temporary", True), (550, "relay_rejected", False),
-                     (None, "delivery_unknown", False)]
-            for status, code, retryable in cases:
+            cases = [(451, "relay_temporary", True, 200), (550, "relay_rejected", False, 422),
+                     (None, "delivery_unknown", False, 422)]
+            for status, code, retryable, http_status in cases:
                 response = pool.submit(reject, status)
-                error = box.call("send", 422, to="external@example.test", body="Test")
+                error = box.call("send", http_status, to="external@example.test", body="Test")
                 response.result(timeout=12)
-                assert error["code"] == code and error["retryable"] is retryable, error
-    print("Temporary, permanent and ambiguous relay failures passed")
+                if status == 451:
+                    assert error["queued"] and box.call("status")["queued"] == 1, error
+                else:
+                    assert error["code"] == code and error["retryable"] is retryable, error
+    print("Temporary relay failures enter the retry queue; permanent and ambiguous failures are reported")
 
 
 def quota_checks():

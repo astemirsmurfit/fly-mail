@@ -52,6 +52,7 @@ try:
     (root/"web.once").write_text(key)
     token=api("login",code=key)["key"]
     assert not (root/"web.once").exists()
+    assert api("sessions")["items"][0]["ip"] in ("127.0.0.1", "::1")
     api("login",401,code=key)
     assert api("send",to="test+shop@example.test",subject="Код",body="Ваш код 458932")["ok"]
     assert "error" in api("send",to="external@example.test",body="Test")
@@ -69,6 +70,9 @@ try:
     assert api("list",folder="trash")["total"]==0
     api("logout")
     api("list",401)
+    for _ in range(7):
+        api("login",401,code="bad")
+    api("login",429,code="bad")
     print("Web checks passed")
 finally:
     p.terminate()

@@ -61,10 +61,19 @@ API_PERMISSIONS={permissions}
             return
         assert call("send", to="test+api@example.test", subject="Hello", body="Integration test")["ok"]
         mid = call("list", q="hello")["items"][0]["id"]
+        assert call("list", q="integration")["total"] == 1
         assert "Integration test" in call("read", id=mid)["body"]
         assert b"Hello" in base64.b64decode(call("download", id=mid)["eml"])
         call("flag", id=mid, flag="star", on=True)
         assert call("list", folder="star")["total"] == 1
+        assert call("bulk_flag", ids=[mid], flag="read", on=True)["changed"] == 1
+        payload = base64.b64encode(b"attachment contents").decode()
+        assert call("send", to="test+api@example.test", subject="with attachment", body="hello",
+                    attachments=[{"name":"sample.txt","type":"text/plain","data":payload}])["ok"]
+        attached = call("list", folder="sent", q="with attachment")["items"][0]
+        info = call("read", id=attached["id"])["attachments"][0]
+        assert info["name"] == "sample.txt"
+        assert base64.b64decode(call("attachment", id=attached["id"], part=info["part"])["data"]) == b"attachment contents"
         call("send", 422, to="external@example.test", body="Relay disabled")
     finally:
         p.terminate()

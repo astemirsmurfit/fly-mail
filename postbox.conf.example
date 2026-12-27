@@ -1,5 +1,9 @@
 ADDRESS=me@example.org
 PASSWORD=
+# Prefer PASSWORD_HASH for new deployments; generate it with `postbox hash-password`.
+PASSWORD_HASH=
+# Optional RFC 6238 TOTP seed in Base32. Applies to browser sign-in.
+TOTP_SECRET=
 MX=127.0.0.1:2525
 SUBMIT=127.0.0.1:465
 POP=127.0.0.1:995
@@ -9,6 +13,8 @@ RELAY_USER=
 RELAY_PASSWORD=
 RELAY_CA=
 WEB_PORT=8787
+# Keep loopback for local use. Set 0.0.0.0 behind a protected container port mapping.
+WEB_BIND=127.0.0.1
 
 # Restart after editing. MiB means 1,048,576 bytes.
 MEMORY_MIB=768
@@ -23,3 +29,5 @@ WEB_SESSION_HOURS=8
 # Optional loopback API. Generate a separate token with postbox password.
 API_TOKEN=
 API_PERMISSIONS=read
+# Optional additional API tokens: 64 hex chars:permissions;64 hex chars:permissions
+API_TOKENS=

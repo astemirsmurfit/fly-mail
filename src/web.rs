@@ -1,27 +1,70 @@
 use super::*;
 use inbox::{StoreError, flags};
+use lettre::message::{Attachment, MultiPart, SinglePart, header::ContentType};
 use mail_parser::MessageParser;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::Path;
 const PAGE: usize = 40;
 const READ: u8 = 1;
 const STAR: u8 = 2;
 const ARCHIVE: u8 = 4;
 const TRASH: u8 = 8;
+const SENT: u8 = 16;
 struct Web {
     app: Arc<App>,
-    host: String,
-    sessions: Mutex<Vec<(String, Instant)>>,
+    port: u16,
+    loopback: bool,
+    sessions: Mutex<Vec<Session>>,
+    login_attempts: Mutex<HashMap<IpAddr, Vec<Instant>>>,
+    events: Mutex<Vec<Value>>,
     changes: Mutex<()>,
 }
-pub fn start(app: Arc<App>, port: u16) -> Result {
-    let l = TcpListener::bind(("127.0.0.1", port))?;
-    let host = l.local_addr()?.to_string();
-    println!("FlyMail http://{host}");
+struct Session {
+    key: String,
+    created: Instant,
+    touched: Instant,
+    ip: IpAddr,
+}
+pub fn start(app: Arc<App>, bind: &str, port: u16) -> Result {
+    let ip: std::net::IpAddr = if bind.is_empty() {
+        "127.0.0.1".parse()?
+    } else {
+        bind.parse()?
+    };
+    let l = TcpListener::bind((ip, port))?;
+    let actual_port = l.local_addr()?.port();
+    let display_ip = if ip.is_unspecified() {
+        "127.0.0.1".parse()?
+    } else {
+        ip
+    };
+    println!(
+        "FlyMail http://{}",
+        std::net::SocketAddr::new(display_ip, actual_port)
+    );
+    let events = fs::read_to_string("web-events.jsonl")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect::<Vec<_>>();
     let w = Arc::new(Web {
         app,
-        host,
+        port: actual_port,
+        loopback: ip.is_loopback(),
         sessions: Mutex::new(vec![]),
+        login_attempts: Mutex::new(HashMap::new()),
+        events: Mutex::new(
+            events
+                .into_iter()
+                .rev()
+                .take(100)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect(),
+        ),
         changes: Mutex::new(()),
     });
     for _ in 0..3 {
@@ -31,13 +74,13 @@ pub fn start(app: Arc<App>, port: u16) -> Result {
             .stack_size(3 * 1024 * 1024)
             .spawn(move || {
                 loop {
-                    let Ok((mut s, _)) = l.accept() else {
+                    let Ok((mut s, peer)) = l.accept() else {
                         std::thread::sleep(Duration::from_millis(300));
                         continue;
                     };
                     let timeout = Some(Duration::from_secs(8));
                     if s.set_read_timeout(timeout).is_ok() && s.set_write_timeout(timeout).is_ok() {
-                        let _ = w.handle(&mut s);
+                        let _ = w.handle(&mut s, peer.ip());
                     }
                 }
             })?;
@@ -154,6 +197,7 @@ fn json_response(s: &mut TcpStream, status: &str, mut value: Value) -> Result {
         value["code"] = json!(match status {
             "401 Unauthorized" => "unauthorized",
             "403 Forbidden" => "forbidden",
+            "429 Too Many Requests" => "rate_limited",
             "404 Not Found" => "api_disabled",
             "411 Length Required" => "length_required",
             "413 Payload Too Large" => "payload_too_large",
@@ -187,23 +231,32 @@ fn allowed_headers(headers: &[httparse::Header<'_>]) -> bool {
         })
 }
 impl Web {
-    fn api_v1(&self, s: &mut TcpStream, v: &Value) -> Result {
+    fn api_v1(&self, s: &mut TcpStream, v: &Value, permissions: api::Permissions) -> Result {
         let Some(access) = &self.app.api else {
             return json_response(s, "404 Not Found", json!({"error":"API disabled"}));
         };
         let op = field(v, "op");
-        if let Err((status, message)) = access.validate(op, v) {
+        if let Err((status, message)) = access.validate(permissions, op, v) {
             return json_response(s, status, json!({"error":message}));
         }
-        if op == "status" {
+        if op == "status" || op == "health" {
             let l = self.app.limits;
             let (messages, bytes) = *self.app.delivery.lock().unwrap();
+            let (queued, queued_bytes) = outbox::stats();
             return json_response(
                 s,
                 "200 OK",
                 json!({"version":1,"address":self.app.addr,"relay":self.app.relay.is_some(),"messages":messages,"bytes":bytes,
- "permissions":{"read":true,"flag":access.flag,"send":access.send},
+ "queued":queued,"queued_bytes":queued_bytes,
+ "permissions":{"read":permissions.read,"flag":permissions.flag,"send":permissions.send,"events":permissions.events},
  "limits":{"memory_mib":l.memory_mib,"message_bytes":l.message_bytes,"mailbox_bytes":l.mailbox_bytes,"messages":l.messages}}),
+            );
+        }
+        if op == "events" {
+            return json_response(
+                s,
+                "200 OK",
+                json!({"items":self.events.lock().unwrap().clone()}),
             );
         }
         match self.action(op, v) {
@@ -218,7 +271,7 @@ impl Web {
         }
     }
 
-    fn handle(&self, s: &mut TcpStream) -> Result {
+    fn handle(&self, s: &mut TcpStream, peer: IpAddr) -> Result {
         let mut buf = [0; 8192];
         let mut len = 0;
         let mut h = [httparse::EMPTY_HEADER; 48];
@@ -249,7 +302,20 @@ impl Web {
                 .and_then(|h| std::str::from_utf8(h.value).ok())
                 .unwrap_or("")
         };
-        if !allowed_headers(req.headers) || header("host") != self.host {
+        let request_host = header("host");
+        let valid_host = request_host.ends_with(&format!(":{}", self.port))
+            && request_host.bytes().all(|b| b.is_ascii_graphic())
+            && (!self.loopback || {
+                let hostname = request_host
+                    .rsplit_once(':')
+                    .map(|(host, _)| host.trim_matches(['[', ']']))
+                    .unwrap_or("");
+                hostname.eq_ignore_ascii_case("localhost")
+                    || hostname
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback())
+            });
+        if !allowed_headers(req.headers) || !valid_host {
             return json_response(
                 s,
                 "400 Bad Request",
@@ -276,7 +342,7 @@ impl Web {
             }
             (Some("POST"), "/api/v1") => {}
             (Some("POST"), "/api")
-                if header("origin") == format!("http://{}", self.host)
+                if header("origin") == format!("http://{request_host}")
                     && header("content-type") == "application/json" => {}
             _ => return respond(s, "404 Not Found", "text/plain", b"Not found"),
         }
@@ -287,11 +353,12 @@ impl Web {
                 json!({"error":"Expected Content-Length"}),
             );
         };
-        if size > 262144 || len - offset > size {
+        const MAX_BODY: usize = 8 * 1024 * 1024;
+        if size > MAX_BODY || len - offset > size {
             return json_response(
                 s,
                 "413 Payload Too Large",
-                json!({"error":"Body exceeds 256 KiB"}),
+                json!({"error":"Body exceeds 8 MiB"}),
             );
         }
         let mut body = vec![0; size];
@@ -313,13 +380,13 @@ impl Web {
                     json!({"error":"Browser origins are not accepted"}),
                 );
             }
-            if !access.authorized(header("authorization")) {
+            let Some(_permissions) = access.authorize(header("authorization")) else {
                 return json_response(
                     s,
                     "401 Unauthorized",
                     json!({"error":"Invalid bearer token"}),
                 );
-            }
+            };
             if header("content-type").split(';').next() != Some("application/json") {
                 return json_response(
                     s,
@@ -332,17 +399,45 @@ impl Web {
             return json_response(s, "400 Bad Request", json!({"error":"Invalid JSON"}));
         };
         if path == "/api/v1" {
-            return self.api_v1(s, &v);
+            let permissions = self
+                .app
+                .api
+                .as_ref()
+                .unwrap()
+                .authorize(header("authorization"))
+                .unwrap();
+            return self.api_v1(s, &v, permissions);
         }
         let op = field(&v, "op");
         let token = header("x-session");
         let mut sessions = self.sessions.lock().unwrap();
-        sessions
-            .retain(|(_, t)| t.elapsed().as_secs() < self.app.limits.session_hours as u64 * 3600);
+        sessions.retain(|session| {
+            session.touched.elapsed().as_secs() < self.app.limits.session_hours as u64 * 3600
+        });
         let result = if op == "login" {
-            let code = field(&v, "code");
+            let password = if field(&v, "password").is_empty() {
+                field(&v, "code")
+            } else {
+                field(&v, "password")
+            };
+            let totp = field(&v, "totp");
+            let allowed = {
+                let mut attempts = self.login_attempts.lock().unwrap();
+                let values = attempts.entry(peer).or_default();
+                values.retain(|time| time.elapsed() < Duration::from_secs(600));
+                values.len() < 8
+            };
+            if !allowed {
+                drop(sessions);
+                self.record_event("login_rate_limited", peer);
+                return json_response(
+                    s,
+                    "429 Too Many Requests",
+                    json!({"error":"Too many sign-in attempts. Try again in ten minutes."}),
+                );
+            }
             let file = Path::new("web.once");
-            let once = code.len() == 64
+            let once = password.len() == 64
                 && file
                     .metadata()
                     .and_then(|m| m.modified())
@@ -350,12 +445,34 @@ impl Web {
                     .and_then(|t| t.elapsed().ok())
                     .is_some_and(|t| t.as_secs() < 60)
                 && fs::read_to_string(file)
-                    .is_ok_and(|val| bool::from(val.trim().as_bytes().ct_eq(code.as_bytes())))
+                    .is_ok_and(|val| bool::from(val.trim().as_bytes().ct_eq(password.as_bytes())))
                 && fs::remove_file(file).is_ok();
-            if !once && !bool::from(self.app.secret.as_bytes().ct_eq(code.as_bytes())) {
+            let password_ok = once || self.app.secret.verify(password.as_bytes());
+            let totp_ok = self.app.totp_secret.as_ref().is_none_or(|secret| {
+                auth::verify_totp(
+                    secret,
+                    totp.as_bytes(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs(),
+                )
+            });
+            if !password_ok || !totp_ok {
+                self.login_attempts
+                    .lock()
+                    .unwrap()
+                    .entry(peer)
+                    .or_default()
+                    .push(Instant::now());
+                self.record_event("login_failed", peer);
                 drop(sessions);
                 std::thread::sleep(Duration::from_millis(450));
-                return respond(s, "401 Unauthorized", "application/json", b"{}");
+                return json_response(
+                    s,
+                    "401 Unauthorized",
+                    json!({"error":"Invalid password or verification code"}),
+                );
             }
             let key = format!(
                 "{:032x}{:032x}",
@@ -365,20 +482,41 @@ impl Web {
             if sessions.len() >= 12 {
                 sessions.remove(0);
             }
-            sessions.push((key.clone(), Instant::now()));
+            sessions.push(Session {
+                key: key.clone(),
+                created: Instant::now(),
+                touched: Instant::now(),
+                ip: peer,
+            });
+            self.login_attempts.lock().unwrap().remove(&peer);
+            self.record_event("login_success", peer);
             drop(sessions);
             json!({"key":key})
         } else if !sessions
             .iter()
-            .any(|(k, _)| bool::from(k.as_bytes().ct_eq(token.as_bytes())))
+            .any(|session| bool::from(session.key.as_bytes().ct_eq(token.as_bytes())))
         {
             drop(sessions);
-            return respond(s, "401 Unauthorized", "application/json", b"{}");
-        } else if op == "logout" {
-            sessions.retain(|(k, _)| k != token);
+            return json_response(s, "401 Unauthorized", json!({"error":"Session expired"}));
+        } else if op == "sessions" {
+            json!({"items":sessions.iter().map(|session| json!({"current":bool::from(session.key.as_bytes().ct_eq(token.as_bytes())),"ip":session.ip.to_string(),"seconds_active":session.created.elapsed().as_secs(),"seconds_idle":session.touched.elapsed().as_secs()})).collect::<Vec<_>>()})
+        } else if op == "revoke_all" {
+            sessions.clear();
             drop(sessions);
+            self.record_event("sessions_revoked", peer);
+            json!({"ok":true})
+        } else if op == "logout" {
+            sessions.retain(|session| !bool::from(session.key.as_bytes().ct_eq(token.as_bytes())));
+            drop(sessions);
+            self.record_event("logout", peer);
             json!({})
         } else {
+            if let Some(session) = sessions
+                .iter_mut()
+                .find(|session| bool::from(session.key.as_bytes().ct_eq(token.as_bytes())))
+            {
+                session.touched = Instant::now();
+            }
             drop(sessions);
             match self.action(op, &v) {
                 Ok(val) => val,
@@ -391,6 +529,24 @@ impl Web {
             "application/json",
             &serde_json::to_vec(&result)?,
         )
+    }
+    fn record_event(&self, event: &str, peer: IpAddr) {
+        let entry = json!({"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),"event":event,"ip":peer.to_string()});
+        let path = Path::new("web-events.jsonl");
+        if path
+            .metadata()
+            .is_ok_and(|metadata| metadata.len() > 8 * limits::MIB as u64)
+        {
+            let _ = fs::remove_file(path);
+        }
+        if let Ok(mut file) = File::options().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{entry}");
+        }
+        let mut events = self.events.lock().unwrap();
+        if events.len() >= 100 {
+            events.remove(0);
+        }
+        events.push(entry);
     }
     fn action(&self, op: &str, v: &Value) -> Result<Value> {
         let a = &self.app;
@@ -405,14 +561,15 @@ impl Web {
             let size = files.iter().map(|m| m.size).sum::<u64>();
             for m in files.iter().rev() {
                 let f = flags(&m.path)?;
-                if f & (TRASH | ARCHIVE | READ) == 0 {
+                if f & (TRASH | ARCHIVE | SENT | READ) == 0 {
                     unread += 1
                 }
                 if !(match folder {
                     "star" => f & STAR != 0 && f & TRASH == 0,
-                    "archive" => f & ARCHIVE != 0 && f & TRASH == 0,
+                    "archive" => f & ARCHIVE != 0 && f & (TRASH | SENT) == 0,
                     "trash" => f & TRASH != 0,
-                    "unread" => f & (READ | ARCHIVE | TRASH) == 0,
+                    "sent" => f & SENT != 0 && f & TRASH == 0,
+                    "unread" => f & (READ | ARCHIVE | TRASH | SENT) == 0,
                     _ => f & (ARCHIVE | TRASH) == 0,
                 }) {
                     continue;
@@ -429,12 +586,24 @@ impl Web {
                 };
                 file.take(16384).read_to_end(&mut bytes)?;
                 let (subject, name, from) = headers(&bytes);
-                if !query.is_empty()
-                    && !format!("{subject} {name} {from}")
+                if !query.is_empty() {
+                    let header_match = format!("{subject} {name} {from}")
                         .to_lowercase()
-                        .contains(&query)
-                {
-                    continue;
+                        .contains(&query);
+                    if !header_match {
+                        let (sample, _) = preview(&m.path)?;
+                        let body_match =
+                            MessageParser::default()
+                                .parse(&sample)
+                                .is_some_and(|message| {
+                                    message
+                                        .body_text(0)
+                                        .is_some_and(|body| body.to_lowercase().contains(&query))
+                                });
+                        if !body_match {
+                            continue;
+                        }
+                    }
                 }
                 total += 1;
                 if total <= offset || items.len() == PAGE {
@@ -450,6 +619,30 @@ impl Web {
         }
         if op == "send" {
             return self.send(v);
+        }
+        if op == "bulk_flag" {
+            let mask = match field(v, "flag") {
+                "read" => READ,
+                "star" => STAR,
+                "archive" => ARCHIVE,
+                "trash" => TRASH,
+                _ => return Err("invalid flag".into()),
+            };
+            let _g = self.changes.lock().unwrap();
+            let _store = a.delivery.lock().unwrap();
+            let mut changed = 0;
+            for id in v["ids"].as_array().unwrap() {
+                let path = inbox::resolve(a, id.as_str().unwrap())?;
+                let old = flags(&path)?;
+                let new = if v["on"] == true {
+                    old | mask
+                } else {
+                    old & !mask
+                };
+                inbox::set_flags(&path, new)?;
+                changed += 1;
+            }
+            return Ok(json!({"changed":changed}));
         }
         let path = inbox::resolve(a, field(v, "id"))?;
         if op == "purge" {
@@ -487,6 +680,28 @@ impl Web {
         if op == "download" {
             return Ok(json!({"eml":STANDARD.encode(fs::read(path)?)}));
         }
+        if op == "attachment" {
+            let bytes = fs::read(path)?;
+            let m = MessageParser::default()
+                .parse(&bytes)
+                .ok_or("invalid message")?;
+            let index = v["part"].as_u64().unwrap_or(usize::MAX as u64) as usize;
+            let part = m.attachments().nth(index).ok_or("attachment not found")?;
+            let name = part
+                .attachment_name()
+                .unwrap_or("attachment.bin")
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(180)
+                .collect::<String>();
+            let content_type = part
+                .content_type()
+                .map(|t| format!("{}/{}", t.ctype(), t.subtype().unwrap_or("octet-stream")))
+                .unwrap_or_else(|| "application/octet-stream".into());
+            return Ok(
+                json!({"name":name,"content_type":content_type,"data":STANDARD.encode(part.decoded())}),
+            );
+        }
         if op != "read" {
             return Err("bad action".into());
         }
@@ -514,7 +729,7 @@ impl Web {
             "truncated":truncated||body.chars().count()>100000,
             "to":to,"reply_to":reply_to.first(),"reply_options":reply_to,
             "envelope_from":route.map(|r|r.0),"envelope_to":route.map(|r|r.1),
-            "attachments":m.attachments().len(),"attachments_partial":truncated}))
+            "attachments":m.attachments().enumerate().map(|(index,p)| json!({"part":index,"name":p.attachment_name().unwrap_or("attachment.bin").chars().take(180).collect::<String>(),"size":p.decoded_len()})).collect::<Vec<_>>(),"attachments_partial":truncated}))
     }
 
     fn send(&self, v: &Value) -> Result<Value> {
@@ -523,10 +738,14 @@ impl Web {
         let to = field(v, "to");
         let subject = field(v, "subject");
         let text = field(v, "body");
+        let has_attachments = v
+            .get("attachments")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty());
         if subject.len() > 600
             || subject.contains(['\r', '\n'])
             || to.contains(['\r', '\n'])
-            || text.trim().is_empty()
+            || (text.trim().is_empty() && !has_attachments)
         {
             return Ok(json!({"error":"Check the subject and message body."}));
         }
@@ -547,7 +766,54 @@ impl Web {
             let path = inbox::resolve(a, parent.as_str().ok_or(StoreError::InvalidId)?)?;
             builder = reply_headers(builder, &path)?;
         }
-        let message = builder.body(text.to_owned())?;
+        let attachments = v
+            .get("attachments")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if attachments.len() > 10 {
+            return Ok(json!({"error":"Use at most 10 attachments per message."}));
+        }
+        let mut total_attachment_bytes = 0usize;
+        let mut parts = Vec::new();
+        for attachment in attachments {
+            let name = field(&attachment, "name");
+            let mime = field(&attachment, "type");
+            let encoded = field(&attachment, "data");
+            if name.is_empty()
+                || name.len() > 180
+                || name.contains(['/', '\\', '\r', '\n'])
+                || name.chars().any(char::is_control)
+                || encoded.len() > 6 * 1024 * 1024
+            {
+                return Ok(json!({"error":"Invalid attachment name or size."}));
+            }
+            let Ok(bytes) = STANDARD.decode(encoded) else {
+                return Ok(json!({"error":"Invalid attachment data."}));
+            };
+            total_attachment_bytes = total_attachment_bytes.saturating_add(bytes.len());
+            let content_type = ContentType::parse(if mime.is_empty() {
+                "application/octet-stream"
+            } else {
+                mime
+            })
+            .unwrap_or(ContentType::parse("application/octet-stream").unwrap());
+            parts.push(Attachment::new(name.into()).body(bytes, content_type));
+        }
+        if total_attachment_bytes > 4 * limits::MIB {
+            return Ok(json!({"error":"Attachments exceed 4 MiB."}));
+        }
+        let message = if parts.is_empty() {
+            builder
+                .header(ContentType::TEXT_PLAIN)
+                .body(text.to_owned())?
+        } else {
+            let mut multipart = MultiPart::mixed().singlepart(SinglePart::plain(text.to_owned()));
+            for part in parts {
+                multipart = multipart.singlepart(part);
+            }
+            builder.multipart(multipart)?
+        };
         let mut data = message.formatted();
         if data.len() > a.limits.message_bytes {
             return Ok(json!({"error":"Message exceeds the configured size limit."}));
@@ -563,23 +829,34 @@ impl Web {
             }
             let mut file = inbox::Pending::new()?;
             file.append(&data)?;
-            file.commit(a, 0)?;
+            file.commit_with_flags(a, 0, SENT)?;
         } else if let Some(relay) = a.relay.as_ref() {
             if let Err(e) = relay.send_raw(message.envelope(), &data) {
                 return Ok(if e.is_permanent() {
                     json!({"code":"relay_rejected","retryable":false,"error":"Relay rejected the message."})
                 } else if e.is_transient() {
-                    json!({"code":"relay_temporary","retryable":true,"error":"Temporary relay rejection. Retry later."})
+                    match outbox::enqueue(&a.addr, to, &data) {
+                        Ok(id) => json!({"ok":true,"queued":true,"queue_id":id}),
+                        Err(_) => {
+                            json!({"code":"queue_full","retryable":false,"error":"Temporary relay failure and the retry queue is full."})
+                        }
+                    }
                 } else {
                     json!({"code":"delivery_unknown","retryable":false,"error":"The relay did not confirm delivery. Check before retrying."})
                 });
+            }
+            let mut file = inbox::Pending::new()?;
+            file.append(&data)?;
+            if let Err(error) = file.commit_with_flags(a, 0, SENT | ARCHIVE) {
+                eprintln!("Accepted outgoing message but could not save sent copy: {error}");
+                return Ok(json!({"ok":true,"saved":false}));
             }
         } else {
             return Ok(
                 json!({"code":"relay_disabled","retryable":false,"error":"Configure an SMTP relay to send to external addresses."}),
             );
         }
-        Ok(json!({"ok":true}))
+        Ok(json!({"ok":true,"saved":true}))
     }
 }
 #[cfg(test)]

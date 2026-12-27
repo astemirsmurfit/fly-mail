@@ -1,0 +1,103 @@
+name: FlyMail 1.2.2 release assets
+
+on:
+  push:
+    tags: ["v1.2.2"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            asset: linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: linux-aarch64
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            asset: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install 1.98.0 --profile minimal --target ${{ matrix.target }}
+      - name: Verify release tag and package version
+        shell: bash
+        run: |
+          test "${GITHUB_REF_NAME}" = "v$(python -c 'import json; print(json.load(open("package.json"))["version"])')"
+      - name: Build release binary
+        run: cargo +1.98.0 build --locked --release --target ${{ matrix.target }}
+      - name: Package Linux binary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          root="fly-mail-${version}-${{ matrix.asset }}"
+          mkdir -p "$root"
+          cp "target/${{ matrix.target }}/release/postbox" "$root/"
+          cp README.md README.ru.md API.md openapi.json LIMITS.md postbox.conf.example LICENSE "$root/"
+          tar -czf "$root.tar.gz" "$root"
+          mkdir -p dist && mv "$root.tar.gz" dist/
+      - name: Package Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $root = "fly-mail-$version-${{ matrix.asset }}"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/postbox.exe" $root
+          Copy-Item README.md,README.ru.md,API.md,openapi.json,LIMITS.md,postbox.conf.example,LICENSE $root
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Compress-Archive -Path "$root/*" -DestinationPath "dist/$root.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.asset }}
+          path: dist/*
+          if-no-files-found: error
+
+  npm-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: mkdir -p dist && npm pack --ignore-scripts --pack-destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: [build, npm-package]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create SHA-256 manifest and GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum * | sort -k2 > SHA256SUMS
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "FlyMail ${TAG#v}" --notes "FlyMail ${TAG#v}. Linux x86_64 and ARM64 and Windows x86_64 binaries, npm source package, and SHA-256 checksums."
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "FlyMail ${TAG#v}" --notes "FlyMail ${TAG#v}. Linux x86_64 and ARM64 and Windows x86_64 binaries, npm source package, and SHA-256 checksums."
+          fi
+          gh release upload "$TAG" * --clobber --repo "$GITHUB_REPOSITORY"

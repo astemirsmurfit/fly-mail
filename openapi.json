@@ -1,0 +1,45 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FlyMail local API",
+    "version": "1.2.2",
+    "description": "Loopback-only JSON API. Authenticate with a dedicated Bearer token from postbox.conf."
+  },
+  "servers": [{"url": "http://127.0.0.1:8787"}],
+  "paths": {
+    "/api/v1": {
+      "post": {
+        "security": [{"bearerAuth": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}},
+        "responses": {
+          "200": {"description": "Successful operation", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "400": {"description": "Invalid operation or parameters"},
+          "401": {"description": "Invalid Bearer token"},
+          "403": {"description": "The token does not have the required permission"},
+          "404": {"description": "API disabled or message missing"},
+          "413": {"description": "Request exceeds 8 MiB"},
+          "422": {"description": "The message was rejected"},
+          "503": {"description": "Mailbox storage or delivery failure"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}},
+    "schemas": {
+      "Request": {
+        "type": "object", "required": ["op"],
+        "properties": {
+          "op": {"type": "string", "enum": ["status", "health", "list", "read", "download", "attachment", "flag", "bulk_flag", "send", "events"]},
+          "id": {"type": "string"}, "part": {"type": "integer", "minimum": 0, "maximum": 19},
+          "folder": {"type": "string", "enum": ["inbox", "unread", "star", "archive", "sent", "trash"]},
+          "page": {"type": "integer", "minimum": 0, "maximum": 249}, "q": {"type": "string", "maxLength": 512},
+          "flag": {"type": "string", "enum": ["read", "star", "archive", "trash"]}, "on": {"type": "boolean"},
+          "ids": {"type": "array", "maxItems": 40, "items": {"type": "string"}},
+          "to": {"type": "string", "format": "email"}, "subject": {"type": "string"}, "body": {"type": "string"},
+          "reply_to_id": {"type": "string"}, "attachments": {"type": "array", "maxItems": 10, "items": {"type": "object"}}
+        }
+      }
+    }
+  }
+}
