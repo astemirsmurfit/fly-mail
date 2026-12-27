@@ -96,13 +96,26 @@ pub(super) fn pop(a: &App, c: &mut Channel) -> Result {
     let start = Instant::now();
     while start.elapsed().as_secs() < 900 {
         let (op, arg) = command(c)?;
-        let index = arg
+        let (number, body_lines) = if op == "TOP" {
+            let Some((number, count)) = arg.split_once(' ') else {
+                say(c, "-ERR Expected message number and line count")?;
+                continue;
+            };
+            let Ok(count) = count.parse::<usize>() else {
+                say(c, "-ERR Invalid line count")?;
+                continue;
+            };
+            (number, Some(count))
+        } else {
+            (arg.as_str(), None)
+        };
+        let index = number
             .parse::<usize>()
             .ok()
             .and_then(|n| n.checked_sub(1))
             .filter(|&i| files.get(i).is_some_and(|m: &Msg| !m.deleted));
         match op.as_str() {
-            "CAPA" => say(c, "+OK\r\nUSER\r\nUIDL\r\n.")?,
+            "CAPA" => say(c, "+OK\r\nUSER\r\nUIDL\r\nTOP\r\n.")?,
             "QUIT" => {
                 let mut usage = a.delivery.lock().unwrap();
                 for m in files.iter().filter(|m| m.deleted) {
@@ -180,20 +193,10 @@ pub(super) fn pop(a: &App, c: &mut Channel) -> Result {
                 }
                 out.flush()?
             }
-            "RETR" if index.is_some() => {
+            "RETR" | "TOP" if index.is_some() => {
                 let mut f = BufReader::new(File::open(&files[index.unwrap()].path)?);
                 say(c, "+OK")?;
-                let mut out = BufWriter::new(c.get_mut());
-                let mut v = Vec::with_capacity(2049);
-                while !f.fill_buf()?.is_empty() {
-                    read_line_into(&mut f, &mut v)?;
-                    if v.starts_with(b".") {
-                        out.write_all(b".")?
-                    }
-                    out.write_all(&v)?
-                }
-                out.write_all(b".\r\n")?;
-                out.flush()?
+                stream_message(&mut f, &mut BufWriter::new(c.get_mut()), body_lines)?;
             }
             "DELE" if index.is_some() => {
                 files[index.unwrap()].deleted = true;
@@ -210,4 +213,51 @@ pub(super) fn pop(a: &App, c: &mut Channel) -> Result {
         }
     }
     Ok(())
+}
+
+// POP3 TOP always includes the header/body separator, even for a zero-line preview.
+fn stream_message(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    mut remaining: Option<usize>,
+) -> io::Result<()> {
+    let mut line = Vec::with_capacity(2049);
+    let mut headers = true;
+    while (headers || remaining != Some(0)) && !input.fill_buf()?.is_empty() {
+        read_line_into(input, &mut line)?;
+        if headers {
+            if line == b"\r\n" {
+                headers = false
+            }
+        } else if let Some(count) = &mut remaining {
+            *count -= 1
+        }
+        if line.starts_with(b".") {
+            output.write_all(b".")?
+        }
+        output.write_all(&line)?;
+    }
+    output.write_all(b".\r\n")?;
+    output.flush()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pop_previews_preserve_headers_line_endings_and_dot_stuffing() {
+        let original = b"Subject: sample\r\n\tcontinued\r\n\r\n.first\r\nlast\r\n";
+        for (count, expected) in [
+            (Some(0), ""),
+            (Some(1), "..first\r\n"),
+            (Some(9), "..first\r\nlast\r\n"),
+            (None, "..first\r\nlast\r\n"),
+        ] {
+            let mut output = vec![];
+            stream_message(&mut original.as_slice(), &mut output, count).unwrap();
+            assert_eq!(
+                output,
+                format!("Subject: sample\r\n\tcontinued\r\n\r\n{expected}.\r\n").as_bytes()
+            );
+        }
+    }
 }

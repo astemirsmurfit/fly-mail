@@ -105,12 +105,16 @@ try:
     start()
     c=inbox()
     assert c.stat()==(1,len(msg))
+    assert c.top(1,0)[1]==[b"Subject: Test", b""]
+    assert c.top(1,1)[1]==c.retr(1)[1]
+    uid=c.uidl(1)
     assert c.retr(1)[1][-1]==b".hello"
     c.dele(1)
     c.rset()
     c.quit()
     c=inbox()
     assert c.stat()[0]==1
+    assert c.uidl(1)==uid
     c.dele(1)
     c.quit()
     proc=psutil.Process(p.pid)
@@ -146,6 +150,8 @@ try:
     assert c.stat()==(0,0)
     c.quit()
     gate=threading.Barrier(12,timeout=30)
+    def payload(i):
+        return big.replace(b"load",f"{i:04d}".encode(),1)
     def send(i):
         with smtplib.SMTP("localhost",mx,timeout=30) as c:
             c.starttls(context=ctx)
@@ -153,7 +159,7 @@ try:
             c.mail("a@example.test")
             c.rcpt(addr)
             assert c.docmd("DATA")[0]==354
-            c.send(big)
+            c.send(payload(i))
             gate.wait()
             time.sleep(0.25)
             c.send(b".\r\n")
@@ -162,6 +168,15 @@ try:
     for n in range(int(os.getenv("ROUNDS","5"))):
         with concurrent.futures.ThreadPoolExecutor(12) as pool:
             list(pool.map(send,range(12)))
+        stored=list((root/"mail").glob("*.eml"))
+        assert len(stored)==12
+        seen=set()
+        for path in stored:
+            raw=path.read_bytes()
+            ident=int(raw[9:13])
+            assert raw==payload(ident), "Stored mail differs from submitted bytes"
+            seen.add(ident)
+        assert seen==set(range(12)), "Missing or duplicated messages"
         c=inbox()
         assert c.stat()==(12,12*len(big))
         for j in range(1,13):
@@ -173,7 +188,7 @@ try:
     print("RSS MiB after each round",samples)
     m=proc.memory_info()
     peak = m.peak_wset if hasattr(m,"peak_wset") else int(next(line.split()[1] for line in pathlib.Path(f"/proc/{p.pid}/status").read_text().splitlines() if line.startswith("VmHWM:")))*1024
-    print("PASS",len(samples)*12,"x",len(big),"bytes / peak RSS MiB",peak/2**20)
+    print("PASS byte comparison",len(samples)*12,"x",len(big),"bytes / peak RSS MiB",peak/2**20)
     assert peak < 768*2**20
 finally:
     stop()
