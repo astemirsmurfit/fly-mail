@@ -15,13 +15,14 @@ sudo bash install.sh
 sudoedit /etc/postbox/postbox.conf
 ```
 
-The installer generates a password and leaves the service stopped. Save the password securely and set `ADDRESS` before first use. For local testing, change `MX` to `127.0.0.1:2525`. For public SMTP, the installer selects `0.0.0.0:25`. Leave `RELAY_HOST` blank for local delivery. To enable outbound mail, set the hostname, user and password supplied by your relay. Use port 587 for required STARTTLS or 465 for implicit TLS.
+The installer generates a password and leaves the service stopped. Save the password securely and set `ADDRESS` before first use. The installer keeps all ports on loopback. For public SMTP, explicitly set `0.0.0.0:25`. Leave `RELAY_HOST` blank for local delivery. To enable outbound mail, set the hostname, user and password supplied by your relay. Use port 587 for required STARTTLS or 465 for implicit TLS.
 
 Install the certificate chain and unencrypted PEM key. Replace the sample paths with your own. Repeat after renewal and restart the service.
 
 ```bash
 sudo install -m 600 /etc/letsencrypt/live/mail.example.org/fullchain.pem /etc/postbox/fullchain.pem
 sudo install -m 600 /etc/letsencrypt/live/mail.example.org/privkey.pem /etc/postbox/key.pem
+sudo env CREDENTIALS_DIRECTORY=/etc/postbox /usr/local/bin/postbox check
 sudo systemd-analyze verify /etc/systemd/system/postbox.service
 sudo systemctl enable --now postbox
 sudo systemctl status postbox

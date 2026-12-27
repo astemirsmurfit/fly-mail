@@ -16,6 +16,9 @@ MESSAGE_MIB=1
 MAILBOX_MIB=2
 MAX_MESSAGES=1
 """)
+check=subprocess.run([exe,"check"],cwd=root,capture_output=True,text=True,check=True)
+assert "512 MiB" in check.stdout and not (root/"mail").exists()
+assert (root/"web.once").exists()
 p=subprocess.Popen([exe],cwd=root,stdout=subprocess.PIPE,text=True,env={**os.environ,"MALLOC_ARENA_MAX":"2"})
 try:
     mx=int(p.stdout.readline().strip().split(":")[-1])

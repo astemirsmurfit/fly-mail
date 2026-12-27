@@ -22,6 +22,7 @@ use std::{
 use subtle::ConstantTimeEq;
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 mod api;
+mod config;
 mod limits;
 use limits::Limits;
 #[cfg(windows)]
@@ -172,7 +173,21 @@ fn main() -> Result {
         libc::umask(0o077);
     }
 
-    if env::args().nth(1).as_deref() == Some("password") {
+    let arg = env::args().nth(1);
+    let checking = match arg.as_deref() {
+        Some("check") => true,
+        None | Some("password") => false,
+        Some("--version") => {
+            println!("FlyMail {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some("--help") => {
+            println!("Usage: postbox [check | password | --version]");
+            return Ok(());
+        }
+        _ => return Err("Unknown command. Use postbox --help".into()),
+    };
+    if arg.as_deref() == Some("password") {
         println!(
             "{:032x}{:032x}",
             rand::random::<u128>(),
@@ -185,16 +200,11 @@ fn main() -> Result {
         .unwrap_or_else(|| ".".into());
     let config = fs::read_to_string(dir.join("postbox.conf"))
         .map_err(|_| "Cannot read postbox.conf. See README.md")?;
-    let limits = Limits::parse(&config)?;
+    let config = config.trim_start_matches('\u{feff}');
+    let settings = config::Config::parse(config)?;
+    let limits = Limits::parse(config)?;
     limit(limits.memory_mib * limits::MIB)?;
-    let get = |key: &str| {
-        config
-            .lines()
-            .filter_map(|s| s.split_once('='))
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v.trim())
-            .unwrap_or("")
-    };
+    let get = |key: &str| settings.get(key);
     let addr = get("ADDRESS").to_ascii_lowercase();
     addr.parse::<lettre::Address>()?;
     let secret = get("PASSWORD").to_owned();
@@ -242,6 +252,15 @@ fn main() -> Result {
                 .build(),
         )
     };
+    let api = api::Access::parse(get("API_TOKEN"), get("API_PERMISSIONS"), &secret)?;
+    if checking {
+        println!(
+            "Configuration and TLS key pair OK. Memory cap {} MiB. API {}.",
+            limits.memory_mib,
+            if api.is_some() { "enabled" } else { "disabled" }
+        );
+        return Ok(());
+    }
     fs::create_dir_all("mail")?;
     let lock = File::options()
         .create(true)
@@ -264,7 +283,7 @@ fn main() -> Result {
         f.sync_all()?;
     }
     let app = Arc::new(App {
-        api: api::Access::parse(get("API_TOKEN"), get("API_PERMISSIONS"), &secret)?,
+        api,
         limits,
         addr,
         secret,

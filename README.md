@@ -69,7 +69,7 @@ Start with the [Ubuntu guide](Ubuntu.md) or [Windows guide](Windows.md). The [ex
 | POP3S | 127.0.0.1:995 | Mail client access over TLS |
 | Webmail | [127.0.0.1:8787](http://127.0.0.1:8787/) | Local browser access |
 
-The Ubuntu installer sets SMTP to `0.0.0.0:25`. Check the configuration before starting the service. Internet delivery requires a reachable mail host, inbound TCP port 25 and DNS records for the domain.
+The installer keeps SMTP on loopback. Set `MX=0.0.0.0:25` explicitly for public mail. Check the configuration before starting the service. Internet delivery requires a reachable mail host, inbound TCP port 25 and DNS records for the domain.
 
 ## Operating limits
 

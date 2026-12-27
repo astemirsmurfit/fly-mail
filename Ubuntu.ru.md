@@ -40,6 +40,7 @@ POP и SUBMIT по умолчанию слушают только локальн
 ```bash
 sudo install -m 600 /etc/letsencrypt/live/mail.example.org/fullchain.pem /etc/postbox/fullchain.pem
 sudo install -m 600 /etc/letsencrypt/live/mail.example.org/privkey.pem /etc/postbox/key.pem
+sudo env CREDENTIALS_DIRECTORY=/etc/postbox /usr/local/bin/postbox check
 sudo systemd-analyze verify /etc/systemd/system/postbox.service
 sudo systemctl enable --now postbox
 sudo systemctl status postbox
